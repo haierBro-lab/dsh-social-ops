@@ -1,0 +1,142 @@
+name: Publish DSH plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - release-input.tgz
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-dsh-social-ops
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify and publish the bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin main --tags
+          git switch --force-create publish origin/main
+          if [[ ! -f release-input.tgz ]]; then
+            printf '%s\n' 'Waiting for the first release-input.tgz.'
+            exit 0
+          fi
+
+          export DSH_RELEASE_STAGE
+          DSH_RELEASE_STAGE=$(mktemp -d)
+          version=$(python3 - <<'PY'
+          import json, os, re, tarfile
+          from pathlib import Path, PurePosixPath
+
+          destination = Path(os.environ["DSH_RELEASE_STAGE"])
+          required = {"package.json", "cordis.patch.yml", "LICENSE-lark-cli"}
+          with tarfile.open("release-input.tgz", "r:gz") as archive:
+              contents = archive.getmembers()
+              if len(contents) > 500 or sum(member.size for member in contents) > 100 * 1024**2:
+                  raise SystemExit("Bundle exceeds the expected limits")
+              for member in contents:
+                  parts = PurePosixPath(member.name).parts
+                  if not member.isfile() or len(parts) < 2 or parts[0] != "package" or ".." in parts:
+                      raise SystemExit(f"Unexpected archive entry: {member.name}")
+                  if len(parts) == 2 and parts[1] in required or len(parts) > 2 and parts[1] == "dist":
+                      archive.extract(member, path=destination, filter="data")
+                  else:
+                      raise SystemExit(f"File is outside the publication allowlist: {member.name}")
+          root = destination / "package"
+          manifest_path = root / "package.json"
+          manifest = json.loads(manifest_path.read_text())
+          version = manifest.get("version", "")
+          if manifest.get("name") != "dsh-social-ops" or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              raise SystemExit("Unexpected package name or version")
+          if manifest.get("dsh", {}).get("bundle", {}).get("patch") != "./cordis.patch.yml":
+              raise SystemExit("DSH bundle declaration is required")
+          if manifest.get("bin", {}).get("dsh-social-ops-lark") != "./dist/lark/lark-cli":
+              raise SystemExit("Feishu executable declaration is required")
+          manifest.pop("private", None)
+          manifest.pop("scripts", None)
+          manifest["os"] = ["darwin"]
+          manifest["cpu"] = ["arm64"]
+          manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+          print(version)
+          PY
+          )
+          test -x "$DSH_RELEASE_STAGE/package/dist/lark/lark-cli"
+          test -s "$DSH_RELEASE_STAGE/package/dist/client.js"
+          test -s "$DSH_RELEASE_STAGE/package/dist/host.mjs"
+          test -s "$DSH_RELEASE_STAGE/package/LICENSE-lark-cli"
+          node --input-type=module -e 'const plugin = await import(process.argv[1]); if (plugin.name !== "dsh-social-ops" || typeof plugin.default.apply !== "function") process.exit(1)' "file://$DSH_RELEASE_STAGE/package/dist/host.mjs"
+          tag="v$version"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            if [[ "$(git rev-parse "$tag:release-input.tgz")" != "$(git hash-object release-input.tgz)" ]]; then
+              printf 'Release %s already exists with different contents. Bump the version.\n' "$tag" >&2
+              exit 1
+            fi
+            commit=$(git rev-parse "$tag^{commit}")
+          else
+            if [[ -f package.json ]]; then
+              node -e 'const old=require("./package.json").version.split(".").map(Number); const next=process.argv[1].split(".").map(Number); const i=next.findIndex((n,k)=>n!==old[k]); if(i===-1||next[i]<old[i]) process.exit(1)' "$version"
+            fi
+            git rm -rq --ignore-unmatch dist
+            cp -R "$DSH_RELEASE_STAGE/package/dist" .
+            cp "$DSH_RELEASE_STAGE/package/"{package.json,cordis.patch.yml,LICENSE-lark-cli} .
+            git add --force package.json cordis.patch.yml LICENSE-lark-cli dist
+            git commit -m "Publish DSH plugin $tag"
+            commit=$(git rev-parse HEAD)
+            git tag "$tag" "$commit"
+            git push --atomic origin HEAD:main "refs/tags/$tag"
+          fi
+
+          asset="$RUNNER_TEMP/dsh-social-ops-$version.tgz"
+          cp release-input.tgz "$asset"
+          (cd "$RUNNER_TEMP" && sha256sum "${asset##*/}" > "${asset##*/}.sha256")
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" "$asset" "$asset.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "社媒运营 DSH 插件 $tag" \
+              --notes '适用于 Apple 芯片 Mac。DSH 左侧选「插件 → 添加插件」，粘贴本仓库首页链接安装。具体操作见仓库中的使用教程。'
+          fi
+
+          python3 - "$version" "$commit" <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          version, commit = sys.argv[1:]
+          p = Path("dsh-index.json")
+          repo = "https://github.com/" + os.environ["GITHUB_REPOSITORY"]
+          manifest = json.loads(subprocess.check_output(["git", "show", f"{commit}:package.json"]))
+          entry = {
+              "name": manifest["name"], "title": "社媒运营",
+              "description": manifest["description"], "repository": {"url": repo}, "versions": [],
+          }
+          if p.exists():
+              entry["versions"] = json.loads(p.read_text())["plugins"][0]["versions"]
+          published = {
+              "version": version,
+              "publishTimestamp": int(subprocess.check_output(["git", "show", "-s", "--format=%ct", commit])),
+              "source": {"type": "git", "url": repo, "commit": commit},
+              "engines": {"dsh": manifest["engines"]["dsh"]},
+          }
+          entry["versions"] = [item for item in entry["versions"] if item["version"] != version] + [published]
+          entry["versions"].sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+          p.write_text(json.dumps({"format": 1, "title": "社媒运营 DSH 插件", "plugins": [entry]}, ensure_ascii=False, indent=2) + "\n")
+          PY
+          git add dsh-index.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update DSH plugin index for $tag"
+            git push origin HEAD:main
+          fi
