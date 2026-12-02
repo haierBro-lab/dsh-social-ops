@@ -1,0 +1,40 @@
+{
+  "name": "dsh-social-ops",
+  "version": "0.4.6",
+  "description": "社媒运营资料库、Brief 确认和多平台报价",
+  "type": "module",
+  "exports": {
+    ".": "./dist/host.mjs",
+    "./client": "./dist/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "0.2.2-rc.5"
+  },
+  "bin": {
+    "dsh-social-ops-lark": "./dist/lark/lark-cli"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "LICENSE-lark-cli"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ]
+}
