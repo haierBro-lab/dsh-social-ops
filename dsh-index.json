@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "title": "社媒运营 DSH 插件",
+  "plugins": [
+    {
+      "name": "dsh-social-ops",
+      "title": "社媒运营",
+      "description": "社媒运营资料库、Brief 确认和多平台报价",
+      "repository": {
+        "url": "https://github.com/haierBro-lab/dsh-social-ops"
+      },
+      "versions": [
+        {
+          "version": "0.4.6",
+          "publishTimestamp": 1796198049,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/haierBro-lab/dsh-social-ops",
+            "commit": "2b980a5aae938e15c0f7bc056e89600ac0380663"
+          },
+          "engines": {
+            "dsh": "0.2.2-rc.5"
+          }
+        }
+      ]
+    }
+  ]
+}
