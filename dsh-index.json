@@ -11,6 +11,18 @@
       },
       "versions": [
         {
+          "version": "0.4.12",
+          "publishTimestamp": 1796239968,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/haierBro-lab/dsh-social-ops",
+            "commit": "b4a02e97dc5832aad6deeab80d4ee2bae19cac90"
+          },
+          "engines": {
+            "dsh": "0.2.2-rc.5"
+          }
+        },
+        {
           "version": "0.4.6",
           "publishTimestamp": 1796198049,
           "source": {
