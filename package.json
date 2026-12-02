@@ -1,6 +1,6 @@
 {
   "name": "dsh-social-ops",
-  "version": "0.4.6",
+  "version": "0.4.12",
   "description": "社媒运营资料库、Brief 确认和多平台报价",
   "type": "module",
   "exports": {

@@ -34819,7 +34819,7 @@ var require_readdir_glob = __commonJS({
     var { EventEmitter } = __require("events");
     var { Minimatch } = require_minimatch();
     var { resolve } = __require("path");
-    function readdir3(dir, strict) {
+    function readdir2(dir, strict) {
       return new Promise((resolve2, reject) => {
         fs.readdir(dir, { withFileTypes: true }, (err, files) => {
           if (err) {
@@ -34876,7 +34876,7 @@ var require_readdir_glob = __commonJS({
       });
     }
     async function* exploreWalkAsync(dir, path2, followSymlinks, useStat, shouldSkip, strict) {
-      let files = await readdir3(path2 + dir, strict);
+      let files = await readdir2(path2 + dir, strict);
       for (const file of files) {
         let name2 = file.name;
         if (name2 === void 0) {
@@ -37457,9 +37457,9 @@ var require_graceful_fs = __commonJS({
         }
       }
       var fs$readdir = fs2.readdir;
-      fs2.readdir = readdir3;
+      fs2.readdir = readdir2;
       var noReaddirOptionVersions = /^v[0-5]\./;
-      function readdir3(path2, options, cb) {
+      function readdir2(path2, options, cb) {
         if (typeof options === "function")
           cb = options, options = null;
         var go$readdir = noReaddirOptionVersions.test(process.version) ? function go$readdir2(path3, options2, cb2, startTime) {
@@ -57238,9 +57238,9 @@ var require_timers = __commonJS({
         clearTimeout(this.handle);
       };
       var afterValue = function(value) {
-        return delay(+this).thenReturn(value);
+        return delay2(+this).thenReturn(value);
       };
-      var delay = Promise2.delay = function(ms, value) {
+      var delay2 = Promise2.delay = function(ms, value) {
         var ret2;
         var handle;
         if (value !== void 0) {
@@ -57262,7 +57262,7 @@ var require_timers = __commonJS({
         return ret2;
       };
       Promise2.prototype.delay = function(ms) {
-        return delay(ms, this);
+        return delay2(ms, this);
       };
       var afterTimeout = function(promise, message, parent) {
         var err;
@@ -64362,6 +64362,8 @@ import { randomUUID as randomUUID2 } from "node:crypto";
 
 // src/quote-plan.js
 var platforms = { xhs: "\u5C0F\u7EA2\u4E66", douyin: "\u6296\u97F3", wechat: "\u5FAE\u4FE1\u516C\u4F17\u53F7", bilibili: "B\u7AD9", facebook: "Facebook", instagram: "Instagram", tiktok: "TikTok", x: "X", youtube: "YouTube" };
+var mainlandPlatforms = /* @__PURE__ */ new Set(["xhs", "douyin", "wechat", "bilibili"]);
+var quoteLibrarySlot = (platform) => mainlandPlatforms.has(platform) ? "domestic" : "overseas";
 var contentTypes = {
   image: { label: "\u56FE\u6587\u7B14\u8BB0", unit: "\u7BC7" },
   edit: { label: "2D \u6DF7\u526A", unit: "\u6761" },
@@ -64407,7 +64409,13 @@ function matchService(service, description) {
 }
 function availablePackages(items, scope) {
   if (!scope.language || !scope.currency) return [];
-  return items.filter((item) => item.enabled && item.kind === "quote").flatMap((item) => item.packages.filter((pack) => item.packageIds.includes(pack.id) && pack.platform === scope.platform && pack.language === scope.language && pack.currency === scope.currency).map((pack) => ({ ...pack, key: `${item.id}/${pack.id}`, templateId: item.id, templateName: item.name, createdAt: item.createdAt })));
+  return items.filter((item) => item.slot === quoteLibrarySlot(scope.platform)).flatMap((item) => item.packages.filter((pack) => pack.platform === scope.platform && pack.language === scope.language && pack.currency === scope.currency).map((pack) => ({
+    ...pack,
+    key: JSON.stringify([item.slot, pack.sheet, pack.name, pack.id]),
+    templateId: item.id,
+    templateName: item.name,
+    createdAt: item.createdAt
+  })));
 }
 
 // src/brief-prompt.js
@@ -64454,7 +64462,7 @@ import { join } from "node:path";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 
 // src/brief-fields.js
-var defaultBrief = (templates) => templates.find((item) => item.kind === "brief" && item.enabled);
+var defaultBrief = (templates) => templates.find((item) => item.slot === "brief");
 var maxBriefFieldLength = 1e4;
 function reviewFields(project, template) {
   const latest = project.confirmations[0];
@@ -64600,7 +64608,7 @@ function makeQuote(project, id, choices, library) {
   for (const scope of quoteScope) {
     const options = availablePackages(library, scope);
     const pack = options.find((entry) => entry.key === choices?.[scope.platform]);
-    if (!pack && options.length) fail(400, `\u8BF7\u9009\u62E9${platforms[scope.platform]}\u7684\u4EF7\u5361\u5957\u9910\u3002`);
+    if (!pack && (options.length || choices?.[scope.platform])) fail(400, `\u8BF7\u6838\u5BF9${platforms[scope.platform]}\u7684\u6700\u65B0\u4EF7\u5361\u5E76\u9009\u62E9\u5957\u9910\u3002`);
     if (pack) references.push({
       platform: scope.platform,
       templateId: pack.templateId,
@@ -65097,6 +65105,7 @@ import { mkdir as mkdir2, mkdtemp, readFile as readFile2, rename as rename2, rm 
 import { homedir as homedir2, tmpdir } from "node:os";
 import { delimiter, dirname, join as join2 } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // src/feishu-quote.js
@@ -65118,10 +65127,19 @@ function quoteFeishuResult(quote) {
   if (result.completed === false && result.ticket) return { state: "pending", profile: result.profile };
   return null;
 }
+function feishuSpreadsheet(value) {
+  const link = trustedFeishuUrl(typeof value === "string" ? value.trim() : value);
+  if (!link) return null;
+  const url = new URL(link);
+  const match = /^\/(sheets|wiki)\/([A-Za-z0-9_-]{3,80})\/?$/.exec(url.pathname);
+  if (!match) return null;
+  const [, type, token] = match;
+  return { type, token, url: `${url.origin}/${type}/${token}` };
+}
 
 // src/feishu.js
-var scopes = ["docs:document.media:upload", "docs:document:import"];
-var scopeRequest = scopes.join(" ");
+var scopes = { read: ["docs:document:export"], wiki: ["wiki:node:retrieve"], export: ["docs:document.media:upload", "docs:document:import"] };
+var purposeOf = (value) => Object.hasOwn(scopes, value) ? value : "export";
 var path = [process.env.PATH, join2(homedir2(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"].filter(Boolean).join(delimiter);
 var packaged = fileURLToPath2(new URL("./lark/lark-cli", import.meta.url));
 var executable = () => existsSync(packaged) ? packaged : "lark-cli";
@@ -65129,7 +65147,7 @@ var childOptions = { env: { ...process.env, PATH: path }, windowsHide: true };
 var missing = "\u98DE\u4E66\u8FDE\u63A5\u7EC4\u4EF6\u4E0D\u53EF\u7528\uFF0C\u8BF7\u91CD\u65B0\u5B89\u88C5\u63D2\u4EF6\u540E\u91CD\u8BD5\u3002";
 var unavailable = (error) => ["ENOENT", "EACCES", "EPERM"].includes(error?.code);
 var setup = "\u8BF7\u5148\u8FDE\u63A5\u98DE\u4E66\u6587\u6863\u3002";
-var missingPermissions = "\u98DE\u4E66\u5C1A\u672A\u6388\u4E88\u4E0A\u4F20\u53CA\u5BFC\u5165\u4E91\u6587\u6863\u7684\u6743\u9650\u3002\u8BF7\u5728\u5E94\u7528\u6240\u5C5E\u7684\u98DE\u4E66\u7EC4\u7EC7\u4E2D\u6388\u6743\u3002\u5982\u6388\u6743\u9875\u6CA1\u6709\u53EF\u9009\u6743\u9650\uFF0C\u8BF7\u8BA9\u5E94\u7528\u7BA1\u7406\u5458\u5F00\u901A\u8FD9\u4E24\u9879\u7528\u6237\u6743\u9650\u3002";
+var permissionMessage = (purpose) => purpose === "wiki" ? "\u9996\u6B21\u8BFB\u53D6\u98DE\u4E66\u77E5\u8BC6\u5E93\u94FE\u63A5\u9700\u8981\u6388\u4E88\u8BFB\u53D6\u77E5\u8BC6\u5E93\u8282\u70B9\u7684\u6743\u9650\u3002\u8BF7\u70B9\u300C\u6388\u6743\u8BFB\u53D6\u77E5\u8BC6\u5E93\u300D\u3002\u5982\u98DE\u4E66\u6388\u6743\u9875\u6CA1\u6709\u8BE5\u6743\u9650\uFF0C\u8BF7\u8054\u7CFB\u5E94\u7528\u7BA1\u7406\u5458\u3002" : purpose === "read" ? "\u8BF7\u5728\u98DE\u4E66\u6388\u4E88\u5BFC\u51FA\u4E91\u6587\u6863\u6743\u9650\u3002\u5982\u679C\u6388\u6743\u9875\u6CA1\u6709\u8BE5\u9009\u9879\uFF0C\u8BF7\u8054\u7CFB\u98DE\u4E66\u7BA1\u7406\u5458\u5F00\u901A\u7528\u6237\u6743\u9650\u3002" : "\u98DE\u4E66\u5C1A\u672A\u6388\u4E88\u4E0A\u4F20\u53CA\u5BFC\u5165\u4E91\u6587\u6863\u7684\u6743\u9650\u3002\u8BF7\u5728\u5E94\u7528\u6240\u5C5E\u7684\u98DE\u4E66\u7EC4\u7EC7\u4E2D\u6388\u6743\u3002\u5982\u6388\u6743\u9875\u6CA1\u6709\u53EF\u9009\u6743\u9650\uFF0C\u8BF7\u8BA9\u5E94\u7528\u7BA1\u7406\u5458\u5F00\u901A\u8FD9\u4E24\u9879\u7528\u6237\u6743\u9650\u3002";
 function parseOutput(stdout, stderr) {
   for (const stream of [stdout, stderr]) {
     try {
@@ -65184,10 +65202,10 @@ function registerApplication(brand, onUrl, profile, signal) {
     child.on("close", (code) => code === 0 ? resolve() : reject(new Error("\u98DE\u4E66\u5E94\u7528\u8FDE\u63A5\u672A\u5B8C\u6210\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6\u94FE\u63A5\u3002")));
   });
 }
-function authorizeUser(onUrl, profile, signal) {
+function authorizeUser(onUrl, profile, signal, requested) {
   return new Promise((resolve) => {
     const timeout = AbortSignal.timeout(66e4);
-    const child = spawn(executable(), ["auth", "login", "--scope", scopeRequest, "--json", "--profile", profile], {
+    const child = spawn(executable(), ["auth", "login", "--scope", requested.join(" "), "--json", "--profile", profile], {
       ...childOptions,
       stdio: ["ignore", "pipe", "pipe"],
       signal: AbortSignal.any([signal, timeout])
@@ -65231,7 +65249,7 @@ async function qrImage(url, run) {
     await rm2(dir, { recursive: true, force: true });
   }
 }
-function authIssue(error) {
+function authIssue(error, purpose = "export") {
   const subtype = error?.subtype ?? "";
   const message = typeof error === "string" ? error : error?.message ?? "";
   if (subtype === "invalid_authorization_url") return "\u98DE\u4E66\u6CA1\u6709\u8FD4\u56DE\u53EF\u7528\u7684\u5B98\u65B9\u6388\u6743\u94FE\u63A5\u3002";
@@ -65239,10 +65257,10 @@ function authIssue(error) {
     return "\u65E0\u6CD5\u8BBF\u95EE\u672C\u673A\u7684\u98DE\u4E66\u6388\u6743\u51ED\u636E\u3002\u8BF7\u89E3\u9501 macOS \u767B\u5F55\u94A5\u5319\u4E32\u540E\u91CD\u8BD5\u3002";
   }
   if (/invalid_scope|no (?:available )?(?:scopes?|permissions?) to (?:grant|authorize)|无需开通或授权/i.test(message)) {
-    return missingPermissions;
+    return permissionMessage(purpose);
   }
   if (subtype === "access_denied" || /access_denied|authorization denied by user|用户拒绝|用户取消/i.test(message)) {
-    return "\u98DE\u4E66\u6388\u6743\u88AB\u62D2\u7EDD\u6216\u53D6\u6D88\u3002\u91CD\u65B0\u6253\u5F00\u6388\u6743\u9875\u540E\uFF0C\u8BF7\u786E\u8BA4\u540C\u610F\u7535\u5B50\u8868\u683C\u6743\u9650\u3002";
+    return "\u98DE\u4E66\u6388\u6743\u88AB\u62D2\u7EDD\u6216\u53D6\u6D88\u3002\u8BF7\u91CD\u65B0\u6253\u5F00\u6388\u6743\u9875\u5E76\u786E\u8BA4\u6743\u9650\u3002";
   }
   if (subtype === "authorization_expired" || /expired|timed out|timeout|invalid_grant|超时|过期/i.test(message)) {
     return "\u98DE\u4E66\u6388\u6743\u94FE\u63A5\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6\u94FE\u63A5\u3002";
@@ -65258,16 +65276,24 @@ function authIssue(error) {
   }
   return null;
 }
-function requireOk(result, label2) {
+function requireOk(result, label2, purpose = "export") {
   if (unavailable(result.error)) fail(503, missing);
   const error = result.payload?.error;
   if (error?.subtype === "not_configured") fail(412, setup);
-  if (scopes.some((scope) => result.payload?.missing?.includes(scope) || error?.missing_scopes?.includes(scope)) || error?.subtype === "missing_scope" || error?.code === 99991672 || error?.code === 99991679) {
-    fail(403, missingPermissions);
+  const codeNumber = Number(error?.code ?? result.payload?.code);
+  if (scopes[purpose].some((scope) => result.payload?.missing?.includes(scope) || error?.missing_scopes?.includes(scope)) || error?.subtype === "missing_scope" || [99991672, 99991679].includes(codeNumber)) {
+    fail(purpose === "wiki" ? 428 : 403, permissionMessage(purpose));
   }
-  if (!result.error && !error && result.payload && result.payload.ok !== false) return result.payload.data ?? result.payload;
+  if (purpose === "wiki") {
+    if (codeNumber === 131006) fail(403, "\u5F53\u524D\u98DE\u4E66\u8D26\u53F7\u6CA1\u6709\u6B64\u77E5\u8BC6\u5E93\u9875\u9762\u7684\u67E5\u770B\u6743\u9650\u3002\u8BF7\u8BA9\u8868\u683C\u5206\u4EAB\u8005\u6388\u6743\u7ED9\u8BE5\u8D26\u53F7\u3002");
+    if ([131005, 131012, 131013, 131014, 131016].includes(codeNumber)) fail(404, "\u627E\u4E0D\u5230\u6B64\u77E5\u8BC6\u5E93\u9875\u9762\u3002\u8BF7\u5728\u98DE\u4E66\u6253\u5F00\u76EE\u6807\u8868\u683C\u5E76\u91CD\u65B0\u590D\u5236\u94FE\u63A5\u3002");
+  }
+  if (purpose === "read" && codeNumber === 1069902) {
+    fail(403, "\u5F53\u524D\u98DE\u4E66\u8D26\u53F7\u65E0\u6CD5\u5BFC\u51FA\u6B64\u8868\u683C\u3002\u8BF7\u8BA9\u8868\u683C\u6240\u6709\u8005\u6388\u4E88\u67E5\u770B\u6743\u9650\uFF0C\u5E76\u5141\u8BB8\u67E5\u770B\u8005\u4E0B\u8F7D\u6216\u5BFC\u51FA\u3002");
+  }
+  if (!result.error && !error && result.payload && result.payload.ok !== false && !result.payload.code) return result.payload.data ?? result.payload;
   const code = typeof error?.code === "number" ? `\uFF08\u98DE\u4E66\u9519\u8BEF\u7801 ${error.code}\uFF09` : "";
-  const issue = authIssue(error);
+  const issue = authIssue(error, purpose);
   if (issue) fail(502, `${issue}${code}`);
   fail(502, `${label2}\u672A\u5B8C\u6210${code}\u3002\u8BF7\u91CD\u8BD5\uFF0C\u5E76\u6838\u5BF9\u98DE\u4E66\u9875\u9762\u4E0A\u7684\u63D0\u793A\u3002`);
 }
@@ -65288,6 +65314,7 @@ function createFeishu({ run = runLark, register = registerApplication, qr = qrIm
   let selected = "dsh-social-ops";
   let pendingProfile;
   let switching = false;
+  let activePurpose;
   async function currentProfile() {
     if (!profileFile) return selected;
     try {
@@ -65313,16 +65340,16 @@ function createFeishu({ run = runLark, register = registerApplication, qr = qrIm
       await rm2(temporary, { force: true });
     }
   }
-  async function credentialStatus(profile) {
-    const result = await run(["auth", "check", "--scope", scopeRequest, "--json", "--profile", profile]);
+  async function credentialStatus(profile, purpose) {
+    const result = await run(["auth", "check", "--scope", scopes[purpose].join(" "), "--json", "--profile", profile]);
     if (unavailable(result.error)) return { state: "missing", message: missing };
     if (result.payload?.error?.subtype === "not_configured") return { state: "setup", message: setup };
     if (!result.error && result.payload?.ok === true) return { state: "ready", profile };
     const error = result.payload?.error;
-    if (error === "not_logged_in" || error === "no_token" || scopes.some((scope) => result.payload?.missing?.includes(scope))) {
-      return { state: "authorize", message: "\u8BF7\u5728\u98DE\u4E66\u786E\u8BA4\u4E0A\u4F20\u548C\u5BFC\u5165\u4E91\u6587\u6863\u6743\u9650\u3002" };
+    if (["not_logged_in", "no_token", "missing_scope"].includes(error?.subtype ?? error) || scopes[purpose].some((scope) => result.payload?.missing?.includes(scope))) {
+      return { state: "authorize", message: permissionMessage(purpose) };
     }
-    return { state: "error", message: authIssue(error) ?? "\u65E0\u6CD5\u68C0\u67E5\u98DE\u4E66\u6388\u6743\u72B6\u6001\uFF0C\u8BF7\u91CD\u8BD5\u3002" };
+    return { state: "error", message: authIssue(error, purpose) ?? "\u65E0\u6CD5\u68C0\u67E5\u98DE\u4E66\u6388\u6743\u72B6\u6001\uFF0C\u8BF7\u91CD\u8BD5\u3002" };
   }
   function publishLink(state, url) {
     connection = { state, url };
@@ -65331,9 +65358,9 @@ function createFeishu({ run = runLark, register = registerApplication, qr = qrIm
     }).catch(() => {
     });
   }
-  async function connect(brand, reconfigure, signal) {
+  async function connect(brand, reconfigure, signal, purpose) {
     const profile = pendingProfile ?? (reconfigure ? `dsh-social-ops-${randomUUID3()}` : await currentProfile());
-    const current = reconfigure && !pendingProfile ? { state: "setup" } : await credentialStatus(profile);
+    const current = reconfigure && !pendingProfile ? { state: "setup" } : await credentialStatus(profile, purpose);
     signal.throwIfAborted();
     if (current.state === "ready") {
       if (pendingProfile) await rememberProfile(profile, signal);
@@ -65355,19 +65382,22 @@ function createFeishu({ run = runLark, register = registerApplication, qr = qrIm
       connection = current;
       return;
     }
+    const priorScopes = current.state === "authorize" ? await Promise.all(Object.keys(scopes).filter((key) => key !== purpose).map(async (key) => (await credentialStatus(profile, key)).state === "ready" ? scopes[key] : [])) : [];
+    signal.throwIfAborted();
     connection = { state: "connecting", step: "authorize" };
+    const requested = [...scopes[purpose], ...priorScopes.flat()];
     const result = await authorize((url) => {
       if (!signal.aborted) publishLink("authorize-link", url);
-    }, profile, signal);
+    }, profile, signal, requested);
     signal.throwIfAborted();
-    const status = await credentialStatus(profile);
+    const status = await credentialStatus(profile, purpose);
     signal.throwIfAborted();
     if (status.state !== "ready") {
       if (status.state === "error" || status.state === "missing") fail(403, status.message);
       if (result.error && !result.payload && connection.state === "authorize-link") {
         fail(502, "\u98DE\u4E66\u6388\u6743\u786E\u8BA4\u672A\u8FD4\u56DE\u3002\u8BF7\u91CD\u65B0\u83B7\u53D6\u94FE\u63A5\uFF0C\u5E76\u5B8C\u6210\u7B2C 2 \u6B65\u6743\u9650\u6388\u6743\u3002");
       }
-      requireOk(result, connection.state === "authorize-link" ? "\u786E\u8BA4\u98DE\u4E66\u6388\u6743" : "\u53D1\u8D77\u98DE\u4E66\u6388\u6743");
+      requireOk(result, connection.state === "authorize-link" ? "\u786E\u8BA4\u98DE\u4E66\u6388\u6743" : "\u53D1\u8D77\u98DE\u4E66\u6388\u6743", purpose);
       fail(403, status.message);
     }
     if (pendingProfile) await rememberProfile(profile, signal);
@@ -65378,38 +65408,101 @@ function createFeishu({ run = runLark, register = registerApplication, qr = qrIm
   }
   return {
     currentProfile,
-    async status() {
-      return connection ?? credentialStatus(await currentProfile());
+    async status(value) {
+      const purpose = purposeOf(value);
+      return activePurpose === purpose && connection || credentialStatus(await currentProfile(), purpose);
     },
-    start(brand = "feishu", reconfigure = false, retry = false) {
-      if (!reconfigure && !retry && ["connecting", "setup-link", "authorize-link"].includes(connection?.state)) return connection;
+    start(brand = "feishu", reconfigure = false, retry = false, value) {
+      const purpose = purposeOf(value);
+      if (activePurpose === purpose && !reconfigure && !retry && ["connecting", "setup-link", "authorize-link"].includes(connection?.state)) return connection;
       if (reconfigure) {
         pendingProfile = void 0;
         switching = true;
       }
       controller?.abort();
+      activePurpose = purpose;
       controller = new AbortController();
       const { signal } = controller;
       connection = { state: "connecting", ...switching ? { step: pendingProfile ? "authorize" : "setup" } : {} };
       task = Promise.resolve(task).then(() => {
         signal.throwIfAborted();
-        return connect(brand === "lark" ? "lark" : "feishu", switching, signal);
+        return connect(brand === "lark" ? "lark" : "feishu", switching, signal, purpose);
       }).catch((error) => {
         if (!signal.aborted) connection = { state: "error", message: error.message || "\u65E0\u6CD5\u8FDE\u63A5\u98DE\u4E66\u6587\u6863\uFF0C\u8BF7\u91CD\u8BD5\u3002" };
       });
       return connection;
     },
-    async cancel() {
+    async cancel(value) {
       controller?.abort();
       pendingProfile = void 0;
       switching = false;
       connection = null;
       await task;
-      return connection ?? credentialStatus(await currentProfile());
+      return connection ?? credentialStatus(await currentProfile(), purposeOf(value));
+    },
+    async readWorkbook(link) {
+      const source = feishuSpreadsheet(link);
+      if (!source) fail(400, "\u8BF7\u7C98\u8D34\u98DE\u4E66\u7535\u5B50\u8868\u683C\u6216\u98DE\u4E66\u77E5\u8BC6\u5E93\u4E2D\u7684\u8868\u683C\u94FE\u63A5\u3002");
+      const profile = await currentProfile();
+      const current = await credentialStatus(profile, "read");
+      if (current.state !== "ready") {
+        if (activePurpose === "read") connection = null;
+        fail(412, current.message);
+      }
+      let token = source.token;
+      if (source.type === "wiki") {
+        const access = await credentialStatus(profile, "wiki");
+        if (access.state !== "ready") {
+          if (activePurpose === "wiki") connection = null;
+          fail(access.state === "authorize" ? 428 : 412, access.message);
+        }
+        const data = requireOk(await run(
+          ["wiki", "+node-get", "--node-token", source.url, "--as", "user", "--profile", profile],
+          { timeout: 15e3 }
+        ), "\u8BFB\u53D6\u98DE\u4E66\u77E5\u8BC6\u5E93\u9875\u9762", "wiki");
+        if (data.obj_type !== "sheet" || !validTicket(data.obj_token)) fail(400, "\u8FD9\u4E2A\u77E5\u8BC6\u5E93\u9875\u9762\u4E0D\u5BF9\u5E94\u98DE\u4E66\u7535\u5B50\u8868\u683C\u3002\u8BF7\u6253\u5F00\u5B9E\u9645\u7684\u7535\u5B50\u8868\u683C\u540E\u590D\u5236\u94FE\u63A5\u3002");
+        token = data.obj_token;
+      }
+      const api = (method, path2, args = [], options) => run(["api", method, path2, ...args, "--as", "user", "--profile", profile], options);
+      const tasks = "/open-apis/drive/v1/export_tasks";
+      const requested = requireOk(await api("POST", tasks, ["--data", "-"], {
+        data: { type: "sheet", token, file_extension: "xlsx" },
+        timeout: 15e3
+      }), "\u8BFB\u53D6\u98DE\u4E66\u8868\u683C", "read");
+      if (!validTicket(requested.ticket)) fail(502, "\u98DE\u4E66\u672A\u8FD4\u56DE\u8868\u683C\u8BFB\u53D6\u4EFB\u52A1\uFF0C\u8BF7\u91CD\u8BD5\u3002");
+      const until = Date.now() + 55e3;
+      let result;
+      do {
+        const data = requireOk(await api(
+          "GET",
+          `${tasks}/${requested.ticket}`,
+          ["--params", JSON.stringify({ token })],
+          { timeout: 1e4 }
+        ), "\u8BFB\u53D6\u98DE\u4E66\u8868\u683C", "read");
+        result = data.result ?? data;
+        if (result.job_status === 0) break;
+        if ([109, 110, 122].includes(result.job_status)) fail(403, "\u65E0\u6CD5\u5BFC\u51FA\u6B64\u8868\u683C\u3002\u8BF7\u8BA9\u8868\u683C\u6240\u6709\u8005\u5141\u8BB8\u5F53\u524D\u8D26\u53F7\u67E5\u770B\u5E76\u4E0B\u8F7D\u6216\u5BFC\u51FA\u3002");
+        if ([111, 123].includes(result.job_status)) fail(404, "\u98DE\u4E66\u8868\u683C\u5DF2\u5220\u9664\u6216\u94FE\u63A5\u65E0\u6548\u3002");
+        if (result.job_status === 107) fail(413, "\u98DE\u4E66\u8868\u683C\u8FC7\u5927\uFF0C\u65E0\u6CD5\u4F5C\u4E3A\u6A21\u677F\u5BFC\u5165\u3002");
+        if (![1, 2].includes(result.job_status)) fail(502, "\u98DE\u4E66\u672A\u80FD\u751F\u6210\u8868\u683C\u539F\u4EF6\uFF0C\u8BF7\u786E\u8BA4\u8868\u683C\u53EF\u4E0B\u8F7D\u540E\u91CD\u8BD5\u3002");
+        await delay(1250);
+      } while (Date.now() < until);
+      if (result.job_status !== 0 || !validTicket(result.file_token)) fail(504, "\u98DE\u4E66\u8868\u683C\u8BFB\u53D6\u8D85\u65F6\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+      if (result.file_size > maxFileBytes) fail(413, "\u6BCF\u4EFD\u6A21\u677F\u6700\u591A 10 MB\u3002");
+      const dir = await mkdtemp(join2(tmpdir(), "dsh-social-ops-template-"));
+      try {
+        const download = await api("GET", `${tasks}/file/${result.file_token}/download`, ["--output", "template.xlsx"], { cwd: dir, timeout: 3e4 });
+        if (download.error || download.payload?.error || download.payload?.ok === false || download.payload?.code) requireOk(download, "\u4E0B\u8F7D\u98DE\u4E66\u8868\u683C", "read");
+        const bytes = await readFile2(join2(dir, "template.xlsx")).catch(() => fail(502, "\u98DE\u4E66\u672A\u8FD4\u56DE\u53EF\u4E0B\u8F7D\u7684 XLSX \u8868\u683C\u3002"));
+        if (!bytes.length || bytes.length > maxFileBytes) fail(413, "\u98DE\u4E66\u8FD4\u56DE\u7684\u6A21\u677F\u4E3A\u7A7A\u6216\u8D85\u8FC7 10 MB\u3002");
+        return { name: String(result.file_name || "\u98DE\u4E66\u7535\u5B50\u8868\u683C").slice(0, 150), bytes };
+      } finally {
+        await rm2(dir, { recursive: true, force: true });
+      }
     },
     async importWorkbook(title2, bytes, pending) {
       const profile = await currentProfile();
-      const current = await credentialStatus(profile);
+      const current = await credentialStatus(profile, "export");
       if (current.state !== "ready") {
         connection = null;
         fail(412, current.message);
@@ -65445,7 +65538,7 @@ function createFeishu({ run = runLark, register = registerApplication, qr = qrIm
 var import_lib3 = __toESM(require_lib3(), 1);
 var import_saxes2 = __toESM(require_saxes(), 1);
 import { createHash, randomUUID as randomUUID4 } from "node:crypto";
-import { mkdir as mkdir3, readFile as readFile3, readdir as readdir2, rename as rename3, rm as rm3, writeFile as writeFile3 } from "node:fs/promises";
+import { mkdir as mkdir3, readFile as readFile3, rename as rename3, rm as rm3, writeFile as writeFile3 } from "node:fs/promises";
 import { join as join3, posix } from "node:path";
 import { Readable as Readable2 } from "node:stream";
 var title = (value) => String(value ?? "").trim();
@@ -65640,10 +65733,11 @@ function parseRateCard(sheets) {
 async function importTemplate(bytes, kind) {
   try {
     const { sheets } = await readBook(bytes);
-    if (kind === "brief") return parseBrief(sheets);
+    const tabs = sheets.map(({ name: name2, hidden }) => ({ name: name2, hidden }));
+    if (kind === "brief") return { ...parseBrief(sheets), tabs };
     const packages = parseRateCard(sheets);
     if (!packages.length) fail(400, "\u672A\u627E\u5230\u53EF\u7528\u7684\u62A5\u4EF7\u5957\u9910\u3002\u8BF7\u6838\u5BF9\u5DE5\u4F5C\u8868\u540D\u79F0\u91CC\u7684\u5E73\u53F0\u3001\u8BED\u8A00\u3001\u5E01\u79CD\uFF0C\u4EE5\u53CA\u670D\u52A1\u3001\u6570\u91CF\u548C\u62A5\u4EF7\u5217\u3002");
-    return { packages, hiddenSheets: sheets.filter((sheet) => sheet.hidden).map((sheet) => sheet.name) };
+    return { packages, tabs };
   } catch (error) {
     if (error.status) throw error;
     fail(400, "\u65E0\u6CD5\u8BFB\u53D6 XLSX \u6A21\u677F\u3002\u8BF7\u786E\u8BA4\u6587\u4EF6\u672A\u52A0\u5BC6\u4E14\u80FD\u6B63\u5E38\u6253\u5F00\u3002");
@@ -65725,7 +65819,8 @@ async function fillBrief(bytes, template, fields, scopes2 = []) {
   if (scopes2.length) await appendConfirmedScope(zip, scopes2);
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
 }
-function createLibrary(ctx, root) {
+var slots = { brief: "brief", domestic: "quote", overseas: "quote" };
+function createLibrary(ctx, root, readWorkbook) {
   const file = (id) => join3(root, `${id}.json`);
   const updating = /* @__PURE__ */ new Set();
   async function change(id, apply) {
@@ -65746,69 +65841,85 @@ function createLibrary(ctx, root) {
       throw error;
     }
   }
-  async function write(item) {
+  async function write(key, item) {
     await mkdir3(root, { recursive: true, mode: 448 });
     const temp = join3(root, randomUUID4() + ".tmp");
     try {
       await writeFile3(temp, JSON.stringify(item), { mode: 384, flag: "wx" });
-      await rename3(temp, file(item.id));
+      await rename3(temp, file(key));
     } finally {
       await rm3(temp, { force: true });
     }
   }
-  async function list() {
-    let names;
+  function validateSlot(slot) {
+    if (!Object.hasOwn(slots, slot)) fail(400, "\u8BF7\u9009\u62E9 Brief \u6A21\u677F\u3001\u4E2D\u56FD\u5E73\u53F0\u4EF7\u5361\u6216\u6D77\u5916\u5E73\u53F0\u4EF7\u5361\u3002");
+    return slots[slot];
+  }
+  async function binding(slot) {
     try {
-      names = await readdir2(root);
+      return JSON.parse(await readFile3(file(slot), "utf8"));
     } catch (error) {
-      if (error.code === "ENOENT") return [];
+      if (error.code === "ENOENT") return null;
       throw error;
     }
-    return (await Promise.all(names.filter((name2) => /^[a-f0-9]{64}\.json$/.test(name2)).map((name2) => get(name2.slice(0, -5))))).filter((item) => !item.deletedAt).sort((a, b) => b.createdAt - a.createdAt);
+  }
+  async function bound(slot) {
+    const current = await binding(slot);
+    return current ? get(current.id) : null;
+  }
+  async function list() {
+    return (await Promise.all(Object.keys(slots).map(bound))).filter(Boolean);
+  }
+  async function preview(slot, link) {
+    const kind = validateSlot(slot);
+    const source = feishuSpreadsheet(link);
+    if (!source) fail(400, "\u8BF7\u7C98\u8D34\u98DE\u4E66\u7535\u5B50\u8868\u683C\u6216\u98DE\u4E66\u77E5\u8BC6\u5E93\u4E2D\u7684\u8868\u683C\u94FE\u63A5\u3002");
+    const { name: name2, bytes } = await readWorkbook(source.url);
+    if (!bytes.length || bytes.length > maxFileBytes) fail(413, "\u6BCF\u4EFD\u6A21\u677F\u6700\u591A 10 MB\uFF0C\u4E14\u4E0D\u80FD\u4E3A\u7A7A\u3002");
+    const id = createHash("sha256").update(JSON.stringify([slot, source.url, name2])).update(bytes).digest("hex");
+    return change(id, async () => {
+      try {
+        return await get(id);
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+      const data = await importTemplate(bytes, kind);
+      const attachment = await ctx.get("attachments").saveFile({ name: /\.xlsx$/i.test(name2) ? name2 : `${name2}.xlsx`, data: bytes });
+      const item = { id, slot, name: name2, url: source.url, attachment, kind, createdAt: Date.now(), ...data };
+      await write(id, item);
+      return item;
+    });
+  }
+  async function refresh(slot) {
+    return change(slot, async () => {
+      const item = await bound(slot);
+      if (!item) return null;
+      const latest = await preview(slot, item.url);
+      if (latest.id !== item.id) await write(slot, { id: latest.id });
+      return latest;
+    });
   }
   return {
     get,
     list,
-    async upload(input) {
-      const name2 = text(input.title, 160, "\u6587\u4EF6\u540D");
-      if (!["brief", "quote"].includes(input.kind) || !/\.xlsx$/i.test(name2) || typeof input.file !== "string") fail(400, "\u8BF7\u9009\u62E9 XLSX \u548C\u6A21\u677F\u7C7B\u578B\u3002");
-      const bytes = Buffer.from(input.file, "base64");
-      if (!bytes.length || bytes.toString("base64") !== input.file) fail(400, "\u6587\u4EF6\u4E3A\u7A7A\u6216\u65E0\u6CD5\u8BFB\u53D6\u3002");
-      if (bytes.length > maxFileBytes) fail(413, "\u6BCF\u4EFD\u6A21\u677F\u6700\u591A 10 MB\u3002");
-      const id = createHash("sha256").update(input.kind).update(bytes).digest("hex");
-      return change(id, async () => {
-        try {
-          const current = await get(id);
-          if (!current.deletedAt) return current;
-        } catch (error) {
-          if (error.status !== 404) throw error;
-        }
-        const data = await importTemplate(bytes, input.kind);
-        const attachment = await ctx.get("attachments").saveFile({ name: name2, data: bytes });
-        const item = { id, name: name2, attachment, kind: input.kind, createdAt: Date.now(), enabled: false, ...data };
-        await write(item);
+    preview,
+    bind(slot, id) {
+      validateSlot(slot);
+      return change(slot, async () => {
+        const item = await get(id);
+        if (item.slot !== slot) fail(400, "\u6A21\u677F\u7C7B\u578B\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u91CD\u65B0\u8BFB\u53D6\u5E76\u786E\u8BA4\u3002");
+        await write(slot, { id });
         return item;
       });
     },
-    async activate(id, packageIds) {
-      return change(id, async () => {
-        const item = await get(id);
-        if (item.deletedAt) fail(404, "\u6A21\u677F\u5DF2\u4ECE\u8D44\u6599\u5E93\u5220\u9664\u3002");
-        if (item.kind === "quote") {
-          if (!Array.isArray(packageIds) || !packageIds.length || packageIds.some((key) => !item.packages.some((p) => p.id === key))) fail(400, "\u8BF7\u52FE\u9009\u8981\u542F\u7528\u7684\u62A5\u4EF7\u5957\u9910\u3002");
-          item.packageIds = [...new Set(packageIds)];
-        }
-        item.enabled = true;
-        await write(item);
-        return item;
-      });
+    remove(slot) {
+      validateSlot(slot);
+      return change(slot, () => rm3(file(slot), { force: true }));
     },
-    async remove(id) {
-      return change(id, async () => {
-        const item = await get(id);
-        if (item.deletedAt) return;
-        await write({ ...item, enabled: false, deletedAt: Date.now() });
-      });
+    refreshBrief: () => refresh("brief"),
+    async refreshQuotes(scopes2) {
+      const relevant = new Set(scopes2.map((scope) => quoteLibrarySlot(scope.platform)));
+      return (await Promise.all([...relevant].map(refresh))).filter(Boolean);
     },
     stream(item) {
       return Readable2.from(ctx.get("attachments").readFileStream(item.attachment));
@@ -66217,34 +66328,31 @@ async function route(ctx, store, feishu, library, req, res) {
   const pathname = new URL(req.url, "http://localhost").pathname;
   if (pathname !== prefix && !pathname.startsWith(prefix + "/")) fail(404, "\u5165\u53E3\u4E0D\u5B58\u5728\u3002");
   const [, id, operation, versionId, extra] = pathname.slice(prefix.length).split("/");
-  if (extra !== void 0 || versionId && !["export", "export-brief", "attachment", "file"].includes(operation)) fail(404, "\u5165\u53E3\u4E0D\u5B58\u5728\u3002");
+  if (extra !== void 0 || versionId && !["export", "export-brief", "attachment"].includes(operation)) fail(404, "\u5165\u53E3\u4E0D\u5B58\u5728\u3002");
   if (req.method === "GET" && id === "models" && !operation) return send(res, 200, await modelCatalog(ctx));
   if (id === "library") {
     if (req.method === "GET" && !operation) return send(res, 200, await library.list());
-    if (req.method === "GET" && operation === "file") {
-      const item = await library.get(versionId);
-      if (item.deletedAt) fail(404, "\u6A21\u677F\u5DF2\u4ECE\u8D44\u6599\u5E93\u5220\u9664\u3002");
-      res.writeHead(200, { "content-type": xlsxMime, "cache-control": "no-store", "content-disposition": downloadName(item.name) });
-      return pipeline(library.stream(item), res);
+    if (req.method === "POST" && operation === "preview") {
+      const { slot, url } = await body(req);
+      return send(res, 200, await library.preview(slot, url));
     }
-    if (req.method === "POST" && operation === "upload") return send(res, 201, await library.upload(await body(req, 14e6)));
-    if (req.method === "POST" && operation === "activate") {
-      const input2 = await body(req);
-      return send(res, 200, await library.activate(input2.id, input2.packageIds));
+    if (req.method === "POST" && operation === "bind") {
+      const { slot, id: id2 } = await body(req);
+      return send(res, 200, await library.bind(slot, id2));
     }
     if (req.method === "POST" && operation === "remove") {
-      const { id: id2 } = await body(req);
-      await library.remove(id2);
-      return send(res, 200, { id: id2 });
+      const { slot } = await body(req);
+      await library.remove(slot);
+      return send(res, 200, { slot });
     }
     fail(404, "\u5165\u53E3\u4E0D\u5B58\u5728\u3002");
   }
   if (id === "feishu") {
-    if (req.method === "POST" && operation === "cancel") return send(res, 200, await feishu.cancel());
-    if (req.method === "GET" && operation === "status") return send(res, 200, await feishu.status());
+    if (req.method === "POST" && operation === "cancel") return send(res, 200, await feishu.cancel((await body(req)).purpose));
+    if (req.method === "GET" && operation === "status") return send(res, 200, await feishu.status(new URL(req.url, "http://localhost").searchParams.get("purpose")));
     if (req.method === "POST" && operation === "start") {
       const input2 = await body(req);
-      return send(res, 200, feishu.start(input2.brand, input2.reconfigure === true, input2.retry === true));
+      return send(res, 200, feishu.start(input2.brand, input2.reconfigure === true, input2.retry === true, input2.purpose));
     }
     fail(404, "\u5165\u53E3\u4E0D\u5B58\u5728\u3002");
   }
@@ -66292,6 +66400,18 @@ async function route(ctx, store, feishu, library, req, res) {
   if (req.method !== "POST") fail(404, "\u5165\u53E3\u4E0D\u5B58\u5728\u3002");
   const input = await body(req, operation === "material" ? 14e6 : void 0);
   if (!id) return send(res, 201, await store.write(makeProject(input.name)));
+  if (operation === "review-template") {
+    const project2 = await store.read(id);
+    const template = project2.analysis?.templateId ? await library.get(project2.analysis.templateId) : await library.refreshBrief();
+    if (!template) fail(400, "\u8BF7\u5148\u5728\u8D44\u6599\u5E93\u6DFB\u52A0\u98DE\u4E66 Brief \u6A21\u677F\u3002");
+    return send(res, 200, template);
+  }
+  if (operation === "quote-templates") {
+    const project2 = await store.read(id);
+    const confirmation = getConfirmation(project2, input.confirmationId);
+    await library.refreshQuotes(confirmation.quoteScope);
+    return send(res, 200, await library.list());
+  }
   const project = await store.change(id, async (item) => {
     switch (operation) {
       case "material":
@@ -66306,8 +66426,8 @@ async function route(ctx, store, feishu, library, req, res) {
         break;
       case "analyze": {
         if (!item.materials.length) fail(400, "\u8BF7\u5148\u6DFB\u52A0\u4E00\u4EFD\u6750\u6599\u3002");
-        const template = defaultBrief(await library.list());
-        if (!template) fail(400, "\u8BF7\u5148\u5728\u8D44\u6599\u5E93\u542F\u7528 Brief \u6A21\u677F\u3002");
+        const template = await library.refreshBrief();
+        if (!template) fail(400, "\u8BF7\u5148\u5728\u8D44\u6599\u5E93\u6DFB\u52A0\u98DE\u4E66 Brief \u6A21\u677F\u3002");
         const { model, provider, reply, ...analysis } = await analyzeProject(ctx, item, template);
         item.analysis = analysis;
         item.turns.push({
@@ -66321,14 +66441,19 @@ async function route(ctx, store, feishu, library, req, res) {
         break;
       }
       case "confirm": {
-        const template = defaultBrief(await library.list());
+        const template = item.analysis?.templateId ? await library.get(item.analysis.templateId) : defaultBrief(await library.list());
         if (!template || template.id !== input.templateId) fail(409, "Brief \u6A21\u677F\u5DF2\u53D8\u66F4\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u9879\u76EE\u6838\u5BF9\u3002");
         confirmProject(item, input, template);
         break;
       }
-      case "make-quote":
-        makeQuote(item, input.confirmationId, input.choices, await library.list());
+      case "make-quote": {
+        const confirmation = getConfirmation(item, input.confirmationId);
+        if (item.quotes[confirmation.id]) break;
+        if (confirmation !== item.confirmations[0]) fail(409, "\u8BF7\u4F7F\u7528\u6700\u65B0\u7684\u4EBA\u5DE5\u786E\u8BA4 Brief \u751F\u6210\u62A5\u4EF7\u3002");
+        const latest = await library.refreshQuotes(confirmation.quoteScope);
+        makeQuote(item, confirmation.id, input.choices, latest);
         break;
+      }
       case "save-quote":
         saveQuote(item, input);
         break;
@@ -66358,8 +66483,8 @@ var host_default = {
   inject: ["webServer", "connection", "llm", "agentDefaultModel", "attachments"],
   apply(ctx) {
     const store = createStore();
-    const library = createLibrary(ctx, join4(socialOpsRoot, "library"));
     const feishu = createFeishu({ profileFile: join4(socialOpsRoot, "feishu-profile") });
+    const library = createLibrary(ctx, join4(socialOpsRoot, "library"), feishu.readWorkbook);
     ctx.effect(() => ctx.webServer.register({
       kind: "prefix",
       path: prefix,
