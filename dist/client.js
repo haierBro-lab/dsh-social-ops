@@ -156,7 +156,7 @@ var slots = [
 function WorksheetNames({ tabs }) {
   return /* @__PURE__ */ import_react.default.createElement("ul", { className: "so-template-tabs" }, tabs.map((tab) => /* @__PURE__ */ import_react.default.createElement("li", { key: tab.name }, tab.name)));
 }
-function LibrarySlot({ slot, label, item, ready, wikiAuthorization, onPreview, onBind, onRemove }) {
+function LibrarySlot({ slot, label, item, ready, onPreview, onBind, onRemove }) {
   const [url, setUrl] = (0, import_react.useState)("");
   const [preview, setPreview] = (0, import_react.useState)(null);
   const [confirmRemove, setConfirmRemove] = (0, import_react.useState)(false);
@@ -186,9 +186,9 @@ function LibrarySlot({ slot, label, item, ready, wikiAuthorization, onPreview, o
       setPreview(null);
       setUrl("");
     }
-  } }, "\u786E\u8BA4\u6DFB\u52A0"))), wikiAuthorization);
+  } }, "\u786E\u8BA4\u6DFB\u52A0"))));
 }
-function LibraryPanel({ items, ready, authorization, wikiSlot, wikiAuthorization, onPreview, onBind, onRemove }) {
+function LibraryPanel({ items, ready, authorization, onPreview, onBind, onRemove }) {
   return /* @__PURE__ */ import_react.default.createElement(import_react.default.Fragment, null, /* @__PURE__ */ import_react.default.createElement("section", { className: "so-card so-library-intro" }, /* @__PURE__ */ import_react.default.createElement("div", null, /* @__PURE__ */ import_react.default.createElement("h2", null, "\u98DE\u4E66\u6A21\u677F"), /* @__PURE__ */ import_react.default.createElement("p", { className: "so-muted" }, "\u6DFB\u52A0\u56E2\u961F\u7684 Brief \u6A21\u677F\u548C\u62A5\u4EF7\u4EF7\u5361\u3002\u56E2\u961F\u66F4\u65B0\u539F\u8868\u540E\uFF0C\u4E0B\u6B21\u62C6\u89E3\u6216\u751F\u6210\u62A5\u4EF7\u65F6\u4F1A\u8BFB\u53D6\u6700\u65B0\u5185\u5BB9\u3002")), authorization), slots.map(([slot, label]) => /* @__PURE__ */ import_react.default.createElement(
     LibrarySlot,
     {
@@ -197,7 +197,6 @@ function LibraryPanel({ items, ready, authorization, wikiSlot, wikiAuthorization
       label,
       item: items.find((item) => item.slot === slot),
       ready,
-      wikiAuthorization: wikiSlot === slot ? wikiAuthorization : null,
       onPreview,
       onBind,
       onRemove
@@ -276,9 +275,6 @@ function Workspace() {
   const [modelError, setModelError] = (0, import_react2.useState)("");
   const [modelsLoading, setModelsLoading] = (0, import_react2.useState)(false);
   const [feishu, setFeishu] = (0, import_react2.useState)(null);
-  const [feishuRead, setFeishuRead] = (0, import_react2.useState)(null);
-  const [feishuWiki, setFeishuWiki] = (0, import_react2.useState)(null);
-  const [wikiSlot, setWikiSlot] = (0, import_react2.useState)(null);
   const feishuRequest = (0, import_react2.useRef)(0);
   const workspace = (0, import_react2.useRef)(null);
   const [section, setSection] = (0, import_react2.useState)("");
@@ -327,6 +323,10 @@ function Workspace() {
     setOnboarding(false);
     setShowLibrary(openLibrary);
   }
+  const feishuReady = feishu?.state === "ready";
+  (0, import_react2.useEffect)(() => {
+    if (onboarding && feishuReady) finishOnboarding(true);
+  }, [onboarding, feishuReady]);
   async function refreshModels(announce = false) {
     setModelsLoading(true);
     setModelError("");
@@ -447,13 +447,11 @@ function Workspace() {
       setNotice("Excel \u5DF2\u4EA4\u7ED9\u684C\u9762\u7AEF\u4FDD\u5B58\u3002");
     });
   }
-  const feishuPurpose = showLibrary ? wikiSlot ? "wiki" : "read" : tab === "quote" && quote ? "export" : null;
-  const feishuStatus = feishuPurpose === "wiki" ? feishuWiki : feishuPurpose === "read" ? feishuRead : feishu;
-  const setStatus = feishuPurpose === "wiki" ? setFeishuWiki : feishuPurpose === "read" ? setFeishuRead : setFeishu;
-  const connecting = ["connecting", "setup-link", "authorize-link"].includes(feishuStatus?.state);
-  const loadFeishu = feishuStatus === null;
+  const connecting = ["connecting", "setup-link", "authorize-link"].includes(feishu?.state);
+  const watchFeishu = onboarding || showLibrary || tab === "quote" && Boolean(quote) || connecting;
+  const loadFeishu = feishu === null;
   (0, import_react2.useEffect)(() => {
-    if (!feishuPurpose) return;
+    if (!watchFeishu) return;
     let active = true;
     let inFlight = false;
     const refresh = async () => {
@@ -461,11 +459,11 @@ function Workspace() {
       inFlight = true;
       const requestId = feishuRequest.current;
       try {
-        const status = await request(`/feishu/status?purpose=${feishuPurpose}`);
-        if (active && requestId === feishuRequest.current) setStatus(status);
+        const status = await request("/feishu/status");
+        if (active && requestId === feishuRequest.current) setFeishu(status);
       } catch {
         if (active && requestId === feishuRequest.current && loadFeishu) {
-          setStatus({ state: "error", message: "\u65E0\u6CD5\u8BFB\u53D6\u98DE\u4E66\u8FDE\u63A5\u72B6\u6001\u3002" });
+          setFeishu({ state: "error", message: "\u65E0\u6CD5\u8BFB\u53D6\u98DE\u4E66\u8FDE\u63A5\u72B6\u6001\u3002" });
         }
       } finally {
         inFlight = false;
@@ -484,22 +482,20 @@ function Workspace() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [feishuPurpose, connecting, loadFeishu]);
-  function changeFeishu(operation, payload, purpose = feishuPurpose) {
+  }, [watchFeishu, connecting, loadFeishu]);
+  function changeFeishu(operation, payload) {
     return run("\u6B63\u5728\u66F4\u65B0\u98DE\u4E66\u8FDE\u63A5\u2026", async () => {
       feishuRequest.current++;
-      const status = await request(`/feishu/${operation}`, { ...payload, purpose });
+      const status = await request(`/feishu/${operation}`, payload);
       feishuRequest.current++;
-      if (purpose === "wiki") setFeishuWiki(status);
-      else if (purpose === "read") setFeishuRead(status);
-      else setFeishu(status);
+      setFeishu(status);
     });
   }
-  function connectFeishu(reconfigure = false, retry = false, purpose = feishuPurpose) {
-    return changeFeishu("start", { reconfigure, retry }, purpose);
+  function connectFeishu(reconfigure = false, retry = false) {
+    return changeFeishu("start", { reconfigure, retry });
   }
   function exportFeishu() {
-    if (feishu?.state !== "ready") return connectFeishu();
+    if (!feishuReady) return connectFeishu();
     return run("\u6B63\u5728\u521B\u5EFA\u5E76\u5199\u5165\u98DE\u4E66\u7535\u5B50\u8868\u683C\u2026", async () => {
       try {
         const updated = await request(`/${project.id}/export-feishu`, { confirmationId: confirmation.id, revision: quote.revision });
@@ -515,6 +511,7 @@ function Workspace() {
     });
   }
   const authActions = { onRetry: () => connectFeishu(false, true), onCancel: () => changeFeishu("cancel", {}) };
+  const feishuError = ["error", "missing"].includes(feishu?.state) ? feishu.message : "";
   return /* @__PURE__ */ import_react2.default.createElement("main", { className: "so-workspace", ref: workspace }, /* @__PURE__ */ import_react2.default.createElement("style", null, style_default), /* @__PURE__ */ import_react2.default.createElement("header", { className: "so-topbar" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-topbar-inner" }, catalog && !onboarding && /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("nav", { className: "so-tabs", "aria-label": "\u5DE5\u4F5C\u53F0\u5BFC\u822A" }, /* @__PURE__ */ import_react2.default.createElement(
     "button",
     {
@@ -571,37 +568,22 @@ function Workspace() {
   )))), /* @__PURE__ */ import_react2.default.createElement(
     OperationFeedback,
     {
-      pending: pending || (connecting && !feishuStatus.url ? "\u6B63\u5728\u83B7\u53D6\u98DE\u4E66\u6388\u6743\u94FE\u63A5\u2026" : ""),
+      pending: pending || (connecting && !feishu.url ? "\u6B63\u5728\u83B7\u53D6\u98DE\u4E66\u6388\u6743\u94FE\u63A5\u2026" : ""),
       error,
       notice,
       onDismiss: dismissFeedback
     }
-  )), /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-wrap" }, /* @__PURE__ */ import_react2.default.createElement("header", { className: "so-header" }, /* @__PURE__ */ import_react2.default.createElement("h1", null, showLibrary ? "\u8D44\u6599\u5E93" : project?.name || "\u793E\u5A92\u8FD0\u8425"), !showLibrary && !onboarding && confirmation && /* @__PURE__ */ import_react2.default.createElement("label", { className: "so-version" }, "Brief \u7248\u672C", /* @__PURE__ */ import_react2.default.createElement("select", { disabled: Boolean(pending || editing), value: confirmation.id, onChange: (event) => selectVersion(event.target.value) }, project.confirmations.map((item) => /* @__PURE__ */ import_react2.default.createElement("option", { value: item.id, key: item.id }, "V", item.version))))), !catalog && !pending && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => run("\u6B63\u5728\u6253\u5F00\u5DE5\u4F5C\u53F0\u2026", load) }, "\u91CD\u65B0\u8FDE\u63A5"), catalog && onboarding && /* @__PURE__ */ import_react2.default.createElement("section", { className: "so-card so-onboarding" }, /* @__PURE__ */ import_react2.default.createElement("h2", null, "\u5BFC\u5165\u98DE\u4E66\u5728\u7EBF\u6A21\u677F"), /* @__PURE__ */ import_react2.default.createElement("p", null, "\u8FDE\u63A5\u98DE\u4E66\u540E\uFF0C\u6DFB\u52A0\u56E2\u961F\u7684 Brief \u6A21\u677F\uFF0C\u4EE5\u53CA\u8981\u4F7F\u7528\u7684\u4E2D\u56FD\u6216\u6D77\u5916\u5E73\u53F0\u62A5\u4EF7\u4EF7\u5361\u3002\u4E5F\u53EF\u4EE5\u7A0D\u540E\u5230\u8D44\u6599\u5E93\u6DFB\u52A0\u3002"), /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-actions" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-primary", onClick: () => finishOnboarding(true) }, "\u5BFC\u5165\u98DE\u4E66\u6A21\u677F"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => finishOnboarding(false) }, "\u8DF3\u8FC7"))), catalog && showLibrary && /* @__PURE__ */ import_react2.default.createElement("fieldset", { disabled: Boolean(pending), className: "so-fieldset so-page-enter" }, /* @__PURE__ */ import_react2.default.createElement(
+  )), /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-wrap" }, /* @__PURE__ */ import_react2.default.createElement("header", { className: "so-header" }, /* @__PURE__ */ import_react2.default.createElement("h1", null, showLibrary ? "\u8D44\u6599\u5E93" : project?.name || "\u793E\u5A92\u8FD0\u8425"), !showLibrary && !onboarding && confirmation && /* @__PURE__ */ import_react2.default.createElement("label", { className: "so-version" }, "Brief \u7248\u672C", /* @__PURE__ */ import_react2.default.createElement("select", { disabled: Boolean(pending || editing), value: confirmation.id, onChange: (event) => selectVersion(event.target.value) }, project.confirmations.map((item) => /* @__PURE__ */ import_react2.default.createElement("option", { value: item.id, key: item.id }, "V", item.version))))), !catalog && !pending && /* @__PURE__ */ import_react2.default.createElement("button", { onClick: () => run("\u6B63\u5728\u6253\u5F00\u5DE5\u4F5C\u53F0\u2026", load) }, "\u91CD\u65B0\u8FDE\u63A5"), catalog && onboarding && /* @__PURE__ */ import_react2.default.createElement("section", { className: "so-card so-onboarding" }, /* @__PURE__ */ import_react2.default.createElement("h2", null, "\u8FDE\u63A5\u98DE\u4E66"), /* @__PURE__ */ import_react2.default.createElement("p", null, "\u8FDE\u63A5\u540E\u53EF\u4EE5\u8BFB\u53D6\u56E2\u961F\u7684 Brief \u6A21\u677F\u548C\u4EF7\u5361\uFF0C\u4E5F\u53EF\u4EE5\u628A\u62A5\u4EF7\u5BFC\u51FA\u6210\u98DE\u4E66\u7535\u5B50\u8868\u683C\u3002"), connecting ? /* @__PURE__ */ import_react2.default.createElement(FeishuAuthorization, { status: feishu, ...authActions }) : /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, feishuError && /* @__PURE__ */ import_react2.default.createElement("p", { className: "so-error", role: "alert" }, feishuError), /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-actions" }, /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-primary", disabled: Boolean(pending) || !feishu, onClick: () => connectFeishu() }, feishu?.state === "authorize" ? "\u6388\u6743\u98DE\u4E66\u6743\u9650" : "\u8FDE\u63A5\u98DE\u4E66"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => finishOnboarding(false) }, "\u7A0D\u540E\u8FDE\u63A5")))), catalog && showLibrary && /* @__PURE__ */ import_react2.default.createElement("fieldset", { disabled: Boolean(pending), className: "so-fieldset so-page-enter" }, /* @__PURE__ */ import_react2.default.createElement(
     LibraryPanel,
     {
       items: library,
-      ready: feishuRead?.state === "ready",
-      authorization: connecting && feishuPurpose === "read" ? /* @__PURE__ */ import_react2.default.createElement(FeishuAuthorization, { status: feishuRead, purpose: "read", ...authActions }) : /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-actions" }, feishuRead?.state === "ready" ? /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("strong", { className: "so-connected" }, "\u98DE\u4E66\u5DF2\u8FDE\u63A5"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-text-button", disabled: connecting, onClick: () => {
-        setWikiSlot(null);
-        setFeishuWiki(null);
-        connectFeishu(true, false, "read");
-      } }, "\u5207\u6362\u8D26\u53F7")) : /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-primary", onClick: () => {
-        setWikiSlot(null);
-        setFeishuWiki(null);
-        connectFeishu(false, false, "read");
-      } }, "\u8FDE\u63A5\u98DE\u4E66"), ["error", "missing"].includes(feishuRead?.state) && /* @__PURE__ */ import_react2.default.createElement("p", { className: "so-error so-feedback", role: "alert" }, feishuRead.message)),
-      wikiSlot,
-      wikiAuthorization: wikiSlot && (connecting ? /* @__PURE__ */ import_react2.default.createElement(FeishuAuthorization, { status: feishuWiki, purpose: "wiki", ...authActions }) : /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-actions" }, feishuWiki?.state === "ready" ? /* @__PURE__ */ import_react2.default.createElement("strong", { className: "so-connected" }, "\u77E5\u8BC6\u5E93\u5DF2\u6388\u6743\uFF0C\u53EF\u4EE5\u8BFB\u53D6\u8868\u683C\u3002") : /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: () => connectFeishu() }, "\u6388\u6743\u8BFB\u53D6\u77E5\u8BC6\u5E93"), ["error", "missing"].includes(feishuWiki?.state) && /* @__PURE__ */ import_react2.default.createElement("p", { className: "so-error so-feedback", role: "alert" }, feishuWiki.message))),
+      ready: feishuReady,
+      authorization: connecting ? /* @__PURE__ */ import_react2.default.createElement(FeishuAuthorization, { status: feishu, ...authActions }) : /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-actions" }, feishuReady ? /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement("strong", { className: "so-connected" }, "\u98DE\u4E66\u5DF2\u8FDE\u63A5"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-text-button", onClick: () => connectFeishu(true) }, "\u5207\u6362\u8D26\u53F7")) : /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-primary", disabled: !feishu, onClick: () => connectFeishu() }, feishu?.state === "authorize" ? "\u6388\u6743\u98DE\u4E66\u6743\u9650" : "\u8FDE\u63A5\u98DE\u4E66"), feishuError && /* @__PURE__ */ import_react2.default.createElement("p", { className: "so-error so-feedback", role: "alert" }, feishuError)),
       onPreview: (slot, url) => run("\u6B63\u5728\u8BFB\u53D6\u98DE\u4E66\u6A21\u677F\u2026", async () => {
         try {
-          const result = await request("/library/preview", { slot, url });
-          if (wikiSlot === slot) setWikiSlot(null);
-          return result;
+          return await request("/library/preview", { slot, url });
         } catch (cause) {
-          if (cause.status === 428) {
-            setFeishuWiki(null);
-            setWikiSlot(slot);
-          } else if (cause.status === 412) setFeishuRead(await request("/feishu/status?purpose=read").catch(() => null));
+          if ([412, 428].includes(cause.status)) setFeishu(await request("/feishu/status").catch(() => null));
           throw cause;
         }
       }),
@@ -915,22 +897,21 @@ function SavedBrief({ confirmation }) {
     ].filter(Boolean).join(" \xB7 "));
   })) : /* @__PURE__ */ import_react2.default.createElement("p", { className: "so-muted" }, "\u672C\u7248\u8FD8\u6CA1\u6709\u786E\u8BA4\u62A5\u4EF7\u5E73\u53F0\u3002")));
 }
-function FeishuAuthorization({ status, purpose, onRetry, onCancel }) {
+function FeishuAuthorization({ status, onRetry, onCancel }) {
   const config = status.state === "setup-link" || status.step === "setup";
-  const read = purpose === "read";
-  const wiki = purpose === "wiki";
-  const title = config ? "\u914D\u7F6E\u98DE\u4E66\u5E94\u7528" : status.state === "authorize-link" || status.step === "authorize" ? wiki ? "\u6388\u6743\u8BFB\u53D6\u77E5\u8BC6\u5E93" : read ? "\u6388\u6743\u8BFB\u53D6\u6A21\u677F" : "\u6388\u6743\u5BFC\u51FA\u62A5\u4EF7" : "\u8FDE\u63A5\u98DE\u4E66";
-  return /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-feishu-flow", "aria-live": "polite" }, /* @__PURE__ */ import_react2.default.createElement("strong", null, title), status.url ? /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-feishu-auth" }, status.qr && /* @__PURE__ */ import_react2.default.createElement("img", { src: status.qr, width: "116", height: "116", alt: config ? "\u5E94\u7528\u914D\u7F6E\u4E8C\u7EF4\u7801" : "\u98DE\u4E66\u6388\u6743\u4E8C\u7EF4\u7801" }), /* @__PURE__ */ import_react2.default.createElement("div", null, /* @__PURE__ */ import_react2.default.createElement("a", { className: "so-button", href: status.url, target: "_blank", rel: "noreferrer" }, config ? "\u6253\u5F00\u98DE\u4E66\u914D\u7F6E\u9875" : "\u6253\u5F00\u98DE\u4E66\u6743\u9650\u6388\u6743\u9875"), /* @__PURE__ */ import_react2.default.createElement("p", null, config ? "\u98DE\u4E66\u663E\u793A\u300C\u914D\u7F6E\u6210\u529F\u300D\u540E\uFF0C\u56DE\u5230\u63D2\u4EF6\u7EE7\u7EED\u6388\u6743\u3002" : wiki ? "\u8BF7\u5728\u98DE\u4E66\u786E\u8BA4\u77E5\u8BC6\u5E93\u8BFB\u53D6\u6743\u9650\uFF0C\u518D\u8FD4\u56DE\u8FD9\u91CC\u8BFB\u53D6\u8868\u683C\u3002" : read ? "\u5728\u98DE\u4E66\u6388\u4E88\u5BFC\u51FA\u4E91\u6587\u6863\u6743\u9650\uFF0C\u8FD4\u56DE\u540E\u5373\u53EF\u8BFB\u53D6\u8868\u683C\u94FE\u63A5\u3002" : "\u5728\u98DE\u4E66\u786E\u8BA4\u4E0A\u4F20\u548C\u5BFC\u5165\u4E91\u6587\u6863\u6743\u9650\uFF0C\u5B8C\u6210\u540E\u8FD9\u91CC\u4F1A\u66F4\u65B0\u3002"))) : null, /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-feishu-actions" }, status.url && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-text-button", onClick: onRetry }, "\u91CD\u65B0\u83B7\u53D6\u94FE\u63A5"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-text-button", onClick: onCancel }, "\u53D6\u6D88")));
+  const consent = status.state === "authorize-link" || status.step === "authorize";
+  const title = status.step === "prepare" ? "\u6B63\u5728\u51C6\u5907\u98DE\u4E66\u7EC4\u4EF6\u2026" : config ? "\u7B2C 1 \u6B65 \xB7 \u521B\u5EFA\u98DE\u4E66 CLI \u5E94\u7528" : consent ? "\u7B2C 2 \u6B65 \xB7 \u6388\u6743\u98DE\u4E66\u6743\u9650" : "\u6B63\u5728\u8FDE\u63A5\u98DE\u4E66";
+  return /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-feishu-flow", "aria-live": "polite" }, /* @__PURE__ */ import_react2.default.createElement("strong", null, title), status.url ? /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-feishu-auth" }, status.qr && /* @__PURE__ */ import_react2.default.createElement("img", { src: status.qr, width: "116", height: "116", alt: config ? "\u5E94\u7528\u914D\u7F6E\u4E8C\u7EF4\u7801" : "\u98DE\u4E66\u6388\u6743\u4E8C\u7EF4\u7801" }), /* @__PURE__ */ import_react2.default.createElement("div", null, /* @__PURE__ */ import_react2.default.createElement("a", { className: "so-button", href: status.url, target: "_blank", rel: "noreferrer" }, config ? "\u6253\u5F00\u98DE\u4E66\u914D\u7F6E\u9875" : "\u6253\u5F00\u98DE\u4E66\u6743\u9650\u6388\u6743\u9875"), /* @__PURE__ */ import_react2.default.createElement("p", null, config ? "\u98DE\u4E66\u663E\u793A\u300C\u914D\u7F6E\u6210\u529F\u300D\u540E\uFF0C\u56DE\u5230\u8FD9\u91CC\u7EE7\u7EED\u7B2C 2 \u6B65\u3002" : "\u8BF7\u4E00\u6B21\u786E\u8BA4\u8BFB\u53D6\u8868\u683C\u3001\u8BFB\u53D6\u77E5\u8BC6\u5E93\u548C\u5BFC\u51FA\u62A5\u4EF7\u6240\u9700\u7684\u6743\u9650\u3002\u6388\u6743\u5B8C\u6210\u540E\uFF0C\u63D2\u4EF6\u4F1A\u81EA\u52A8\u66F4\u65B0\u8FDE\u63A5\u72B6\u6001\u3002"))) : null, /* @__PURE__ */ import_react2.default.createElement("div", { className: "so-feishu-actions" }, status.url && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-text-button", onClick: onRetry }, "\u91CD\u65B0\u83B7\u53D6\u94FE\u63A5"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", className: "so-text-button", onClick: onCancel }, "\u53D6\u6D88")));
 }
 function FeishuPanel({ status, connecting, onExport, onReconfigure, onRetry, onCancel, quote }) {
   const result = quoteFeishuResult(quote);
   const openLink = result?.state === "complete" ? /* @__PURE__ */ import_react2.default.createElement("a", { className: "so-button", href: result.url, target: "_blank", rel: "noreferrer" }, "\u6253\u5F00\u98DE\u4E66\u62A5\u4EF7\u8868") : null;
-  if (connecting) return /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, openLink, /* @__PURE__ */ import_react2.default.createElement(FeishuAuthorization, { status, purpose: "export", onRetry, onCancel }));
+  if (connecting) return /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, openLink, /* @__PURE__ */ import_react2.default.createElement(FeishuAuthorization, { status, onRetry, onCancel }));
   const ready = status?.state === "ready";
   const sameAccount = ready && status.profile && status.profile === result?.profile;
   const pending = result?.state === "pending" && sameAccount;
   const canExportAgain = openLink && ready && status.profile && !sameAccount;
-  return /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, openLink ?? /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: onExport }, pending ? "\u67E5\u770B\u98DE\u4E66\u5BFC\u5165\u8FDB\u5EA6" : "\u5BFC\u51FA\u5230\u98DE\u4E66\u6587\u6863"), status && status.state !== "setup" && status.state !== "missing" && /* @__PURE__ */ import_react2.default.createElement("details", { className: "so-feishu-menu" }, /* @__PURE__ */ import_react2.default.createElement("summary", { className: "so-button", "aria-label": "\u66F4\u591A\u98DE\u4E66\u64CD\u4F5C", title: "\u66F4\u591A\u98DE\u4E66\u64CD\u4F5C" }, "\u22EF"), /* @__PURE__ */ import_react2.default.createElement("div", null, canExportAgain && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: (event) => {
+  return /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, openLink, (!openLink || !ready) && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", disabled: !status, onClick: onExport }, pending ? "\u67E5\u770B\u98DE\u4E66\u5BFC\u5165\u8FDB\u5EA6" : ready ? "\u5BFC\u51FA\u5230\u98DE\u4E66\u6587\u6863" : "\u8FDE\u63A5\u98DE\u4E66"), status && status.state !== "setup" && status.state !== "missing" && /* @__PURE__ */ import_react2.default.createElement("details", { className: "so-feishu-menu" }, /* @__PURE__ */ import_react2.default.createElement("summary", { className: "so-button", "aria-label": "\u66F4\u591A\u98DE\u4E66\u64CD\u4F5C", title: "\u66F4\u591A\u98DE\u4E66\u64CD\u4F5C" }, "\u22EF"), /* @__PURE__ */ import_react2.default.createElement("div", null, canExportAgain && /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: (event) => {
     event.currentTarget.closest("details").open = false;
     onExport();
   } }, "\u7528\u5F53\u524D\u8D26\u53F7\u5BFC\u51FA"), /* @__PURE__ */ import_react2.default.createElement("button", { type: "button", onClick: (event) => {

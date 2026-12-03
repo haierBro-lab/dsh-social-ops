@@ -1,6 +1,6 @@
 {
   "name": "dsh-social-ops",
-  "version": "0.4.12",
+  "version": "0.4.13",
   "description": "社媒运营资料库、Brief 确认和多平台报价",
   "type": "module",
   "exports": {
@@ -23,18 +23,19 @@
   "engines": {
     "dsh": "0.2.2-rc.5"
   },
-  "bin": {
-    "dsh-social-ops-lark": "./dist/lark/lark-cli"
-  },
-  "files": [
-    "dist",
-    "cordis.patch.yml",
-    "LICENSE-lark-cli"
-  ],
   "os": [
-    "darwin"
+    "darwin",
+    "win32"
   ],
   "cpu": [
-    "arm64"
+    "arm64",
+    "x64"
+  ],
+  "files": [
+    "dist/host.mjs",
+    "dist/client.js",
+    "dist/pdfjs",
+    "dist/licenses",
+    "cordis.patch.yml"
   ]
 }
