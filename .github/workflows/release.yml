@@ -7,7 +7,7 @@ on:
         description: Exact plugin version
         required: true
       artifacts_commit:
-        description: Commit SHA on the release-input branch with the three tarballs and README.md
+        description: Commit SHA on the release-input branch with the plugin tarball and README.md
         required: true
 
 permissions:
@@ -35,7 +35,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       PLATFORM: ${{ matrix.platform }}
-      REGISTRY: https://registry.npmjs.org/
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,43 +43,42 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.21.0
-      - name: Install the bundle with only the matching public CLI package
+      - name: Install the plugin and verify the matching official Feishu CLI
         shell: bash
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$(git rev-parse HEAD)" == "$ARTIFACTS_COMMIT" ]]
-          native="@haierbro-lab/dsh-social-ops-lark-$PLATFORM"
-          native_archive="haierbro-lab-dsh-social-ops-lark-$PLATFORM-$VERSION.tgz"
-          integrity=$(node -e 'const { createHash } = require("node:crypto"); const { readFileSync } = require("node:fs"); console.log("sha512-" + createHash("sha512").update(readFileSync(process.argv[1])).digest("base64"))' "$native_archive")
-          [[ "$(npm view "$native@$VERSION" dist.integrity --registry="$REGISTRY")" == "$integrity" ]]
           mkdir -p verify-install
           cp "dsh-social-ops-$VERSION.tgz" verify-install/
           cd verify-install
           printf '%s\n' '{"name":"dsh-profile-desktop","private":true}' > package.json
           printf '%s\n' 'packages:' '  - .' 'nodeLinker: hoisted' 'autoInstallPeers: false' > pnpm-workspace.yaml
-          npx --yes pnpm@11.28.5 add "./dsh-social-ops-$VERSION.tgz" --registry="$REGISTRY"
+          npx --yes pnpm@11.28.5 add "./dsh-social-ops-$VERSION.tgz" --offline
 
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { execFileSync } from 'node:child_process';
-          import { mkdirSync, readFileSync } from 'node:fs';
-          import { createRequire } from 'node:module';
+          import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
           import { join } from 'node:path';
+          import { Readable } from 'node:stream';
+          import { setTimeout as delay } from 'node:timers/promises';
 
           const current = `${process.platform}-${process.arch}`;
           assert.equal(current, process.env.PLATFORM);
-          const fromHost = createRequire(import.meta.resolve('dsh-social-ops'));
-          const other = current === 'darwin-arm64' ? 'win32-x64' : 'darwin-arm64';
-          assert.throws(() => fromHost.resolve('@haierbro-lab/dsh-social-ops-lark-' + other + '/package.json'), { code: 'MODULE_NOT_FOUND' });
           const manifest = new URL(import.meta.resolve('dsh-social-ops/package.json'));
-          assert.equal(JSON.parse(readFileSync(manifest)).version, process.env.VERSION);
-          const binary = process.platform === 'win32' ? 'lark-cli.exe' : 'lark-cli';
-          const cli = fromHost.resolve('@haierbro-lab/dsh-social-ops-lark-' + current + '/' + binary);
-          assert.match(execFileSync(cli, ['--version'], { encoding: 'utf8' }), /lark-cli version \d+\.\d+\.\d+/);
+          const packaged = JSON.parse(readFileSync(manifest));
+          assert.equal(packaged.version, process.env.VERSION);
+          assert.equal(packaged.optionalDependencies, undefined);
           process.env.DSH_HOME = join(process.cwd(), 'dsh-home');
           process.env.LARKSUITE_CLI_CONFIG_DIR = join(process.cwd(), 'lark-config');
           mkdirSync(process.env.LARKSUITE_CLI_CONFIG_DIR);
+          const download = globalThis.fetch;
+          const downloads = [];
+          globalThis.fetch = (url, init) => {
+            downloads.push(String(url));
+            return download(url, init);
+          };
           const { default: plugin, name } = await import('dsh-social-ops');
           assert.equal(name, 'dsh-social-ops');
           let handler;
@@ -89,14 +87,38 @@ jobs:
             webServer: { register: route => { handler = route.handler; } },
             get: key => key === 'connection' ? { requestRejection: () => null } : undefined,
           });
-          let status;
-          let response;
-          await handler({ method: 'GET', url: '/dsh-social-ops/feishu/status', headers: {} }, {
-            writeHead: code => { status = code; },
-            end: data => { response = JSON.parse(data); },
-          });
-          assert.equal(status, 200);
-          assert.equal(response.state, 'setup');
+          async function request(method, action) {
+            let status;
+            let response;
+            const req = Object.assign(Readable.from([Buffer.from('{}')]), {
+              method, url: '/dsh-social-ops/feishu/' + action, headers: { 'content-type': 'application/json' },
+            });
+            await handler(req, { writeHead: code => { status = code; }, end: data => { response = JSON.parse(data); } });
+            assert.equal(status, 200, JSON.stringify(response));
+            return response;
+          }
+          const binary = process.platform === 'win32' ? 'lark-cli.exe' : 'lark-cli';
+          const suffix = process.platform === 'win32' ? 'windows-amd64.zip' : 'darwin-arm64.tar.gz';
+          const cache = join(process.env.DSH_HOME, 'social-ops', 'runtime', 'lark-cli', '1.0.100');
+          const cli = join(cache, binary);
+          assert.equal((await request('GET', 'status')).state, 'setup');
+          assert.deepEqual(downloads, []);
+          assert.equal(await request('POST', 'start').then(response => response.state), 'connecting');
+          try {
+            for (let i = 0; i < 160 && !existsSync(cli); i++) {
+              const status = await request('GET', 'status');
+              assert.notEqual(status.state, 'error', status.message);
+              await delay(1000);
+            }
+            assert.equal(existsSync(cli), true, 'The Feishu CLI was not installed');
+            assert.match(execFileSync(cli, ['--version'], { encoding: 'utf8' }), /lark-cli version 1\.0\.100/);
+            assert.deepEqual(downloads, ['https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-' + suffix]);
+          } finally {
+            await request('POST', 'cancel');
+          }
+          assert.deepEqual(readdirSync(cache), [binary]);
+          assert.equal((await request('GET', 'status')).state, 'setup');
+          assert.equal(downloads.length, 1);
           JS
 
   publish:
@@ -158,9 +180,8 @@ jobs:
           manifest = json.loads((stage / "package/package.json").read_text())
           if (manifest.get("name"), manifest.get("version")) != ("dsh-social-ops", version):
               raise SystemExit("Unexpected plugin identity")
-          dependencies = {f"@haierbro-lab/dsh-social-ops-lark-{platform}": version for platform in ("darwin-arm64", "win32-x64")}
-          if manifest.get("optionalDependencies") != dependencies or manifest.get("dsh", {}).get("bundle", {}).get("patch") != "./cordis.patch.yml":
-              raise SystemExit("Invalid DSH bundle or platform dependencies")
+          if manifest.get("optionalDependencies") or manifest.get("dsh", {}).get("bundle", {}).get("patch") != "./cordis.patch.yml":
+              raise SystemExit("Invalid DSH bundle or unexpected platform dependencies")
           PY
 
           tag="v$VERSION"
@@ -219,5 +240,5 @@ jobs:
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" "$asset" "$asset.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "社媒运营 DSH 插件 $tag" \
-              --notes '适用于 Apple 芯片 Mac 和 Windows x64，安装时只下载当前平台的飞书组件。首次连接建立飞书 CLI 应用后，在同一个授权页确认读表、读知识库和导出报价所需的权限。继续使用本仓库首页链接在 DSH 中安装。'
+              --notes '适用于 Apple 芯片 Mac 和 Windows x64。首次连接飞书时自动下载本机对应的官方组件，随后创建飞书 CLI 应用，并一次确认读表、读知识库和导出报价权限。继续使用本仓库首页链接在 DSH 中安装。'
           fi
