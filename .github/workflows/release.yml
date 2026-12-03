@@ -1,142 +1,223 @@
 name: Publish DSH plugin
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - release-input.tgz
-      - .github/workflows/release.yml
   workflow_dispatch:
+    inputs:
+      version:
+        description: Exact plugin version
+        required: true
+      artifacts_commit:
+        description: Commit SHA on the release-input branch with the three tarballs and README.md
+        required: true
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  ARTIFACTS_COMMIT: ${{ inputs.artifacts_commit }}
 
 concurrency:
   group: publish-dsh-social-ops
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify-bundle:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: darwin-arm64
+          - runner: windows-latest
+            platform: win32-x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      REGISTRY: https://registry.npmjs.org/
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: ${{ inputs.artifacts_commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.21.0
+      - name: Install the bundle with only the matching public CLI package
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git rev-parse HEAD)" == "$ARTIFACTS_COMMIT" ]]
+          native="@haierbro-lab/dsh-social-ops-lark-$PLATFORM"
+          native_archive="haierbro-lab-dsh-social-ops-lark-$PLATFORM-$VERSION.tgz"
+          integrity=$(node -e 'const { createHash } = require("node:crypto"); const { readFileSync } = require("node:fs"); console.log("sha512-" + createHash("sha512").update(readFileSync(process.argv[1])).digest("base64"))' "$native_archive")
+          [[ "$(npm view "$native@$VERSION" dist.integrity --registry="$REGISTRY")" == "$integrity" ]]
+          mkdir -p verify-install
+          cp "dsh-social-ops-$VERSION.tgz" verify-install/
+          cd verify-install
+          printf '%s\n' '{"name":"dsh-profile-desktop","private":true}' > package.json
+          printf '%s\n' 'packages:' '  - .' 'nodeLinker: hoisted' 'autoInstallPeers: false' > pnpm-workspace.yaml
+          npx --yes pnpm@11.28.5 add "./dsh-social-ops-$VERSION.tgz" --registry="$REGISTRY"
 
-      - name: Verify and publish the bundle
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { mkdirSync, readFileSync } from 'node:fs';
+          import { createRequire } from 'node:module';
+          import { join } from 'node:path';
+
+          const current = `${process.platform}-${process.arch}`;
+          assert.equal(current, process.env.PLATFORM);
+          const fromHost = createRequire(import.meta.resolve('dsh-social-ops'));
+          const other = current === 'darwin-arm64' ? 'win32-x64' : 'darwin-arm64';
+          assert.throws(() => fromHost.resolve('@haierbro-lab/dsh-social-ops-lark-' + other + '/package.json'), { code: 'MODULE_NOT_FOUND' });
+          const manifest = new URL(import.meta.resolve('dsh-social-ops/package.json'));
+          assert.equal(JSON.parse(readFileSync(manifest)).version, process.env.VERSION);
+          const binary = process.platform === 'win32' ? 'lark-cli.exe' : 'lark-cli';
+          const cli = fromHost.resolve('@haierbro-lab/dsh-social-ops-lark-' + current + '/' + binary);
+          assert.match(execFileSync(cli, ['--version'], { encoding: 'utf8' }), /lark-cli version \d+\.\d+\.\d+/);
+          process.env.DSH_HOME = join(process.cwd(), 'dsh-home');
+          process.env.LARKSUITE_CLI_CONFIG_DIR = join(process.cwd(), 'lark-config');
+          mkdirSync(process.env.LARKSUITE_CLI_CONFIG_DIR);
+          const { default: plugin, name } = await import('dsh-social-ops');
+          assert.equal(name, 'dsh-social-ops');
+          let handler;
+          plugin.apply({
+            effect: setup => setup(),
+            webServer: { register: route => { handler = route.handler; } },
+            get: key => key === 'connection' ? { requestRejection: () => null } : undefined,
+          });
+          let status;
+          let response;
+          await handler({ method: 'GET', url: '/dsh-social-ops/feishu/status', headers: {} }, {
+            writeHead: code => { status = code; },
+            end: data => { response = JSON.parse(data); },
+          });
+          assert.equal(status, 200);
+          assert.equal(response.state, 'setup');
+          JS
+
+  publish:
+    needs: verify-bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.artifacts_commit }}
+          path: release-artifacts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: publication
+          fetch-depth: 0
+      - name: Publish the Git install snapshot and the release asset
+        working-directory: publication
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git fetch origin main --tags
-          git switch --force-create publish origin/main
-          if [[ ! -f release-input.tgz ]]; then
-            printf '%s\n' 'Waiting for the first release-input.tgz.'
-            exit 0
-          fi
-
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git -C "$GITHUB_WORKSPACE/release-artifacts" rev-parse HEAD)" == "$ARTIFACTS_COMMIT" ]]
+          asset="$GITHUB_WORKSPACE/release-artifacts/dsh-social-ops-$VERSION.tgz"
+          readme="$GITHUB_WORKSPACE/release-artifacts/README.md"
+          test -s "$readme"
+          export DSH_RELEASE_ASSET="$asset"
           export DSH_RELEASE_STAGE
           DSH_RELEASE_STAGE=$(mktemp -d)
-          version=$(python3 - <<'PY'
-          import json, os, re, tarfile
+          python3 - <<'PY'
+          import json, os, tarfile
           from pathlib import Path, PurePosixPath
 
-          destination = Path(os.environ["DSH_RELEASE_STAGE"])
-          required = {"package.json", "cordis.patch.yml", "LICENSE-lark-cli"}
-          with tarfile.open("release-input.tgz", "r:gz") as archive:
-              contents = archive.getmembers()
-              if len(contents) > 500 or sum(member.size for member in contents) > 100 * 1024**2:
-                  raise SystemExit("Bundle exceeds the expected limits")
-              for member in contents:
+          stage = Path(os.environ["DSH_RELEASE_STAGE"])
+          version = os.environ["VERSION"]
+          required = {"package.json", "cordis.patch.yml", "dist/host.mjs", "dist/client.js"}
+          with tarfile.open(os.environ["DSH_RELEASE_ASSET"], "r:gz") as archive:
+              members = archive.getmembers()
+              if len(members) > 500 or sum(member.size for member in members) > 25 * 1024**2:
+                  raise SystemExit("Plugin bundle exceeds the expected limits")
+              present = set()
+              for member in members:
                   parts = PurePosixPath(member.name).parts
                   if not member.isfile() or len(parts) < 2 or parts[0] != "package" or ".." in parts:
                       raise SystemExit(f"Unexpected archive entry: {member.name}")
-                  if len(parts) == 2 and parts[1] in required or len(parts) > 2 and parts[1] == "dist":
-                      archive.extract(member, path=destination, filter="data")
-                  else:
+                  path = "/".join(parts[1:])
+                  if path in present or (path not in required and parts[1:3] not in (("dist", "pdfjs"), ("dist", "licenses"))):
                       raise SystemExit(f"File is outside the publication allowlist: {member.name}")
-          root = destination / "package"
-          manifest_path = root / "package.json"
-          manifest = json.loads(manifest_path.read_text())
-          version = manifest.get("version", "")
-          if manifest.get("name") != "dsh-social-ops" or not re.fullmatch(r"\d+\.\d+\.\d+", version):
-              raise SystemExit("Unexpected package name or version")
-          if manifest.get("dsh", {}).get("bundle", {}).get("patch") != "./cordis.patch.yml":
-              raise SystemExit("DSH bundle declaration is required")
-          if manifest.get("bin", {}).get("dsh-social-ops-lark") != "./dist/lark/lark-cli":
-              raise SystemExit("Feishu executable declaration is required")
-          manifest.pop("private", None)
-          manifest.pop("scripts", None)
-          manifest["os"] = ["darwin"]
-          manifest["cpu"] = ["arm64"]
-          manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
-          print(version)
+                  present.add(path)
+                  destination = stage.joinpath(*parts)
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  with archive.extractfile(member) as source:
+                      destination.write_bytes(source.read())
+              if not required <= present:
+                  raise SystemExit("Required plugin files are missing")
+          manifest = json.loads((stage / "package/package.json").read_text())
+          if (manifest.get("name"), manifest.get("version")) != ("dsh-social-ops", version):
+              raise SystemExit("Unexpected plugin identity")
+          dependencies = {f"@haierbro-lab/dsh-social-ops-lark-{platform}": version for platform in ("darwin-arm64", "win32-x64")}
+          if manifest.get("optionalDependencies") != dependencies or manifest.get("dsh", {}).get("bundle", {}).get("patch") != "./cordis.patch.yml":
+              raise SystemExit("Invalid DSH bundle or platform dependencies")
           PY
-          )
-          test -x "$DSH_RELEASE_STAGE/package/dist/lark/lark-cli"
-          test -s "$DSH_RELEASE_STAGE/package/dist/client.js"
-          test -s "$DSH_RELEASE_STAGE/package/dist/host.mjs"
-          test -s "$DSH_RELEASE_STAGE/package/LICENSE-lark-cli"
-          node --input-type=module -e 'const plugin = await import(process.argv[1]); if (plugin.name !== "dsh-social-ops" || typeof plugin.default.apply !== "function") process.exit(1)' "file://$DSH_RELEASE_STAGE/package/dist/host.mjs"
-          tag="v$version"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
+          tag="v$VERSION"
+          if ! git show-ref --verify --quiet "refs/tags/$tag"; then
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          def version(value):
+              return tuple(map(int, value.split(".")))
+
+          previous = json.loads(Path("package.json").read_text())["version"]
+          if version(os.environ["VERSION"]) <= version(previous):
+              raise SystemExit("The release version must be greater than the installation branch version")
+          PY
+          fi
+
+          git rm -rq --ignore-unmatch dist release-input.tgz LICENSE-lark-cli
+          cp -R "$DSH_RELEASE_STAGE/package/dist" .
+          cp "$DSH_RELEASE_STAGE/package/"{package.json,cordis.patch.yml} .
+          cp "$readme" README.md
+          git add --force package.json cordis.patch.yml dist README.md
           if git show-ref --verify --quiet "refs/tags/$tag"; then
-            if [[ "$(git rev-parse "$tag:release-input.tgz")" != "$(git hash-object release-input.tgz)" ]]; then
-              printf 'Release %s already exists with different contents. Bump the version.\n' "$tag" >&2
-              exit 1
-            fi
-            commit=$(git rev-parse "$tag^{commit}")
+            git diff --cached --quiet "$tag" -- package.json cordis.patch.yml dist README.md release-input.tgz LICENSE-lark-cli
           else
-            if [[ -f package.json ]]; then
-              node -e 'const old=require("./package.json").version.split(".").map(Number); const next=process.argv[1].split(".").map(Number); const i=next.findIndex((n,k)=>n!==old[k]); if(i===-1||next[i]<old[i]) process.exit(1)' "$version"
-            fi
-            git rm -rq --ignore-unmatch dist
-            cp -R "$DSH_RELEASE_STAGE/package/dist" .
-            cp "$DSH_RELEASE_STAGE/package/"{package.json,cordis.patch.yml,LICENSE-lark-cli} .
-            git add --force package.json cordis.patch.yml LICENSE-lark-cli dist
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git commit -m "Publish DSH plugin $tag"
-            commit=$(git rev-parse HEAD)
-            git tag "$tag" "$commit"
+            git tag "$tag"
+            python3 - "$VERSION" <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          version = sys.argv[1]
+          repo = "https://github.com/" + os.environ["GITHUB_REPOSITORY"]
+          manifest = json.loads(Path("package.json").read_text())
+          index = Path("dsh-index.json")
+          versions = json.loads(index.read_text())["plugins"][0]["versions"] if index.exists() else []
+          versions = [item for item in versions if item["version"] != version]
+          versions.append({
+              "version": version,
+              "publishTimestamp": int(subprocess.check_output(["git", "show", "-s", "--format=%ct"])),
+              "source": {"type": "git", "url": repo, "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()},
+              "engines": {"dsh": manifest["engines"]["dsh"]},
+          })
+          versions.sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
+          entry = {"name": manifest["name"], "title": "社媒运营", "description": manifest["description"], "repository": {"url": repo}, "versions": versions}
+          index.write_text(json.dumps({"format": 1, "title": "社媒运营 DSH 插件", "plugins": [entry]}, ensure_ascii=False, indent=2) + "\n")
+          PY
+            git add dsh-index.json
+            git commit -m "Update DSH plugin index for $tag"
             git push --atomic origin HEAD:main "refs/tags/$tag"
           fi
 
-          asset="$RUNNER_TEMP/dsh-social-ops-$version.tgz"
-          cp release-input.tgz "$asset"
-          (cd "$RUNNER_TEMP" && sha256sum "${asset##*/}" > "${asset##*/}.sha256")
+          (cd "$(dirname "$asset")" && sha256sum "$(basename "$asset")" > "$(basename "$asset").sha256")
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" "$asset" "$asset.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "社媒运营 DSH 插件 $tag" \
-              --notes '适用于 Apple 芯片 Mac。DSH 左侧选「插件 → 添加插件」，粘贴本仓库首页链接安装。具体操作见仓库中的使用教程。'
-          fi
-
-          python3 - "$version" "$commit" <<'PY'
-          import json, os, subprocess, sys
-          from pathlib import Path
-          version, commit = sys.argv[1:]
-          p = Path("dsh-index.json")
-          repo = "https://github.com/" + os.environ["GITHUB_REPOSITORY"]
-          manifest = json.loads(subprocess.check_output(["git", "show", f"{commit}:package.json"]))
-          entry = {
-              "name": manifest["name"], "title": "社媒运营",
-              "description": manifest["description"], "repository": {"url": repo}, "versions": [],
-          }
-          if p.exists():
-              entry["versions"] = json.loads(p.read_text())["plugins"][0]["versions"]
-          published = {
-              "version": version,
-              "publishTimestamp": int(subprocess.check_output(["git", "show", "-s", "--format=%ct", commit])),
-              "source": {"type": "git", "url": repo, "commit": commit},
-              "engines": {"dsh": manifest["engines"]["dsh"]},
-          }
-          entry["versions"] = [item for item in entry["versions"] if item["version"] != version] + [published]
-          entry["versions"].sort(key=lambda item: tuple(map(int, item["version"].split("."))), reverse=True)
-          p.write_text(json.dumps({"format": 1, "title": "社媒运营 DSH 插件", "plugins": [entry]}, ensure_ascii=False, indent=2) + "\n")
-          PY
-          git add dsh-index.json
-          if ! git diff --cached --quiet; then
-            git commit -m "Update DSH plugin index for $tag"
-            git push origin HEAD:main
+              --notes '适用于 Apple 芯片 Mac 和 Windows x64，安装时只下载当前平台的飞书组件。首次连接建立飞书 CLI 应用后，在同一个授权页确认读表、读知识库和导出报价所需的权限。继续使用本仓库首页链接在 DSH 中安装。'
           fi
