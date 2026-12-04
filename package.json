@@ -1,7 +1,11 @@
 {
   "name": "dsh-social-ops",
-  "version": "0.4.13",
+  "version": "0.4.14",
   "description": "社媒运营资料库、Brief 确认和多平台报价",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/haierBro-lab/dsh-social-ops.git"
+  },
   "type": "module",
   "exports": {
     ".": "./dist/host.mjs",

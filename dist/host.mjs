@@ -220744,19 +220744,25 @@ async function prepareFeishuCli(signal) {
   const file = feishuCliPath();
   if (await exists(file)) return;
   const archiveName = `lark-cli-${version2}-${target.suffix}`;
-  const url = `https://github.com/larksuite/cli/releases/download/v${version2}/${archiveName}`;
-  const downloadSignal = AbortSignal.any([signal, AbortSignal.timeout(12e4)]);
+  const url = `https://registry.npmmirror.com/-/binary/lark-cli/v${version2}/${archiveName}`;
+  const timeout = AbortSignal.timeout(6e4);
+  const downloadSignal = AbortSignal.any([signal, timeout]);
+  let response;
   let archive;
   try {
-    const response = await fetch(url, { signal: downloadSignal });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    if (Number(response.headers.get("content-length")) > target.bytes) throw new Error("Unexpected file size");
-    archive = Buffer.from(await response.arrayBuffer());
+    response = await fetch(url, { signal: downloadSignal });
+    if (response.ok && Number(response.headers.get("content-length")) <= target.bytes) {
+      archive = Buffer.from(await response.arrayBuffer());
+    } else {
+      await response.body?.cancel();
+    }
   } catch (error) {
     signal.throwIfAborted();
-    throw new Error("\u98DE\u4E66\u7EC4\u4EF6\u4E0B\u8F7D\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u80FD\u5426\u6253\u5F00 GitHub \u540E\u91CD\u8BD5\u3002", { cause: error });
+    const message = timeout.aborted ? "\u4E0B\u8F7D\u98DE\u4E66\u7EC4\u4EF6\u8D85\u65F6\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002" : "\u65E0\u6CD5\u8FDE\u63A5\u98DE\u4E66\u7EC4\u4EF6\u4E0B\u8F7D\u955C\u50CF\uFF0C\u8BF7\u68C0\u67E5\u7F51\u7EDC\u540E\u91CD\u8BD5\u3002";
+    throw new Error(message, { cause: error });
   }
-  if (archive.length !== target.bytes || createHash("sha256").update(archive).digest("hex") !== target.sha256) {
+  if (!response.ok) throw new Error(`\u98DE\u4E66\u7EC4\u4EF6\u4E0B\u8F7D\u5931\u8D25\uFF08\u955C\u50CF\u8FD4\u56DE HTTP ${response.status}\uFF09\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002`);
+  if (archive?.length !== target.bytes || createHash("sha256").update(archive).digest("hex") !== target.sha256) {
     throw new Error("\u98DE\u4E66\u7EC4\u4EF6\u672A\u901A\u8FC7\u5B8C\u6574\u6027\u6821\u9A8C\uFF0C\u8BF7\u91CD\u8BD5\u3002");
   }
   await mkdir2(dirname(file), { recursive: true, mode: 448 });
@@ -221006,11 +221012,13 @@ function createFeishu({
   qr: qr2 = qrImage,
   authorize = authorizeUser,
   prepare = run === runLark ? prepareFeishuCli : void 0,
+  signal: lifetime = new AbortController().signal,
   profileFile
 } = {}) {
   let connection = null;
   let controller;
   let task;
+  let preparing;
   let selected = "dsh-social-ops";
   let pendingProfile;
   let switching = false;
@@ -221059,10 +221067,32 @@ function createFeishu({
     }).catch(() => {
     });
   }
+  function prepareComponent() {
+    preparing ??= Promise.resolve().then(() => {
+      lifetime.throwIfAborted();
+      return prepare(lifetime);
+    }).finally(() => {
+      preparing = void 0;
+    });
+    return preparing;
+  }
+  async function waitForComponent(signal) {
+    signal.throwIfAborted();
+    let abort;
+    const cancelled = new Promise((_10, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+    });
+    try {
+      await Promise.race([prepareComponent(), cancelled]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  }
   async function connect(brand, reconfigure, signal) {
     if (prepare) {
       connection = { state: "connecting", step: "prepare" };
-      await prepare(signal);
+      await waitForComponent(signal);
       signal.throwIfAborted();
     }
     const profile = pendingProfile ?? (reconfigure ? `dsh-social-ops-${randomUUID3()}` : await currentProfile());
@@ -221111,6 +221141,10 @@ function createFeishu({
   }
   return {
     currentProfile,
+    warmup() {
+      if (prepare) void prepareComponent().catch(() => {
+      });
+    },
     async status() {
       return connection ?? credentialStatus(await currentProfile());
     },
@@ -221122,7 +221156,7 @@ function createFeishu({
       }
       controller?.abort();
       controller = new AbortController();
-      const { signal } = controller;
+      const signal = AbortSignal.any([controller.signal, lifetime]);
       connection = { state: "connecting", ...switching ? { step: pendingProfile ? "authorize" : "setup" } : {} };
       task = Promise.resolve(task).then(() => {
         signal.throwIfAborted();
@@ -222182,24 +222216,32 @@ var name2 = "dsh-social-ops";
 var host_default = {
   inject: ["webServer", "connection", "llm", "agentDefaultModel", "attachments"],
   apply(ctx) {
-    const store = createStore();
-    const feishu = createFeishu({ profileFile: join5(socialOpsRoot, "feishu-profile") });
-    const library = createLibrary(ctx, join5(socialOpsRoot, "library"), feishu.readWorkbook);
-    ctx.effect(() => ctx.webServer.register({
-      kind: "prefix",
-      path: prefix,
-      handler: async (req, res) => {
-        try {
-          const connection = ctx.get("connection");
-          const rejection = connection?.requestRejection?.({ headers: req.headers });
-          if (!connection?.requestRejection || rejection) return send(res, rejection || 403, { error: "\u672A\u6388\u6743\u3002" });
-          await route(ctx, store, feishu, library, req, res);
-        } catch (error) {
-          if (res.headersSent) return res.end();
-          send(res, error.status || 500, { error: error.message || "\u64CD\u4F5C\u672A\u5B8C\u6210\u3002" });
+    ctx.effect(() => {
+      const lifetime = new AbortController();
+      const store = createStore();
+      const feishu = createFeishu({ profileFile: join5(socialOpsRoot, "feishu-profile"), signal: lifetime.signal });
+      const library = createLibrary(ctx, join5(socialOpsRoot, "library"), feishu.readWorkbook);
+      const unregister = ctx.webServer.register({
+        kind: "prefix",
+        path: prefix,
+        handler: async (req, res) => {
+          try {
+            const connection = ctx.get("connection");
+            const rejection = connection?.requestRejection?.({ headers: req.headers });
+            if (!connection?.requestRejection || rejection) return send(res, rejection || 403, { error: "\u672A\u6388\u6743\u3002" });
+            await route(ctx, store, feishu, library, req, res);
+          } catch (error) {
+            if (res.headersSent) return res.end();
+            send(res, error.status || 500, { error: error.message || "\u64CD\u4F5C\u672A\u5B8C\u6210\u3002" });
+          }
         }
-      }
-    }), "dsh-social-ops: desktop routes");
+      });
+      feishu.warmup();
+      return () => {
+        lifetime.abort();
+        unregister?.();
+      };
+    }, "dsh-social-ops: desktop routes");
   }
 };
 export {
