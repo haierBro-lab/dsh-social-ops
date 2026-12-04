@@ -12,11 +12,15 @@
 
 1. 下载适合你电脑的 DeepSeek Harness 桌面版。Apple 芯片 Mac 打开 DMG，将应用拖到「应用程序」后启动。Windows x64 运行 EXE 安装程序，按提示完成安装后启动。 [DeepSeek 官方下载](https://www.deepseek.com/download/)
 2. 在 DSH 中登录，并配置团队可使用的 AI 大模型。先在普通对话里发送一条消息，确认模型能正常回复。
-3. 在 DSH 左侧点「插件」→「添加插件」，输入下方的 npm 包名，点「安装」。安装后点「立即启用」，再从左侧打开「社媒运营」。
+3. 在 DSH 左侧点「插件」→「添加插件」，任选一种安装方式。安装后点「立即启用」，再从左侧打开「社媒运营」。
 
-```text
-dsh-social-ops
-```
+   - **GitHub 仓库（需要 Git）**：粘贴下方仓库地址，点「安装」。
+
+     ```text
+     https://github.com/haierBro-lab/dsh-social-ops
+     ```
+
+   - **本地安装包（无需 Git）**：从 Release 的 Assets 下载 `dsh-social-ops-版本号.tgz`。解压后，复制包含 `package.json` 的 `package` 文件夹的绝对路径，粘贴到「添加插件」并点「安装」。如果解压工具先生成了 `.tar`，再解压一次。安装后请保留这个文件夹。 [GitHub Releases](https://github.com/haierBro-lab/dsh-social-ops/releases)
 
 ### 2. 连接飞书，添加 Brief 模板 和 价卡
 
@@ -51,8 +55,10 @@ dsh-social-ops
 
 ## 更新插件
 
-在 DSH 的「插件」中启用「自定义插件索引」，进入「发现」并添加下方地址。以后有新版本时，在索引中的社媒运营插件详情页确认更新。 [GitHub 版本与安装包](https://github.com/haierBro-lab/dsh-social-ops/releases)
+通过 GitHub 安装的用户可以在 DSH「插件」中启用「自定义插件索引」，进入「发现」并添加下方地址。有新版本时，在索引中的社媒运营插件详情页确认更新。
 
 ```text
 https://raw.githubusercontent.com/haierBro-lab/dsh-social-ops/main/dsh-index.json
 ```
+
+通过本地安装包安装的用户可以下载并解压新版安装包，按 DSH 提示卸载旧版插件，再粘贴新版的本地目录路径安装。 [GitHub Releases](https://github.com/haierBro-lab/dsh-social-ops/releases)
