@@ -220809,13 +220809,15 @@ function trustedFeishuUrl(value) {
   }
   return null;
 }
-function quoteFeishuResult(quote) {
-  const result = quote?.feishu;
-  if (result?.format !== "template" || result.revision !== quote.revision) return null;
+function workbookFeishuResult(result) {
+  if (result?.format !== "template") return null;
   const url = trustedFeishuUrl(result.url);
   if (result.completed === true && url) return { state: "complete", url, profile: result.profile };
   if (result.completed === false && result.ticket) return { state: "pending", profile: result.profile };
   return null;
+}
+function quoteFeishuResult(quote) {
+  return quote?.feishu?.revision === quote?.revision ? workbookFeishuResult(quote?.feishu) : null;
 }
 function feishuSpreadsheet(value) {
   const link = trustedFeishuUrl(typeof value === "string" ? value.trim() : value);
@@ -220998,13 +221000,13 @@ function requireOk(result, label2, purpose = "export") {
 }
 var validTicket = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{3,200}$/.test(value);
 function importStatus(data, profile, ticket) {
-  if (data.failed || ![0, 1, 2, void 0].includes(data.job_status)) fail(502, "\u98DE\u4E66\u65E0\u6CD5\u8F6C\u6362\u6B64\u62A5\u4EF7\u6587\u4EF6\uFF0C\u8BF7\u68C0\u67E5\u4E91\u76D8\u4E2D\u7684\u5BFC\u5165\u4EFB\u52A1\u3002");
+  if (data.failed || ![0, 1, 2, void 0].includes(data.job_status)) fail(502, "\u98DE\u4E66\u65E0\u6CD5\u8F6C\u6362\u6B64\u8868\u683C\uFF0C\u8BF7\u68C0\u67E5\u4E91\u76D8\u4E2D\u7684\u5BFC\u5165\u4EFB\u52A1\u3002");
   const url = trustedFeishuUrl(data.url);
   if ((data.ready === true || data.job_status === 0 && data.token) && url) {
     return { url, profile, format: "template", completed: true };
   }
   if (validTicket(ticket)) return { ticket, profile, format: "template", completed: false };
-  fail(502, "\u98DE\u4E66\u672A\u8FD4\u56DE\u5BFC\u5165\u4EFB\u52A1\u6216\u8868\u683C\u5730\u5740\u3002\u91CD\u8BD5\u524D\u8BF7\u68C0\u67E5\u4E91\u76D8\u662F\u5426\u5DF2\u6709\u8BE5\u62A5\u4EF7\u3002");
+  fail(502, "\u98DE\u4E66\u672A\u8FD4\u56DE\u5BFC\u5165\u4EFB\u52A1\u6216\u8868\u683C\u5730\u5740\u3002\u91CD\u8BD5\u524D\u8BF7\u68C0\u67E5\u4E91\u76D8\u662F\u5426\u5DF2\u6709\u8BE5\u8868\u683C\u3002");
 }
 function createFeishu({
   run = runLark,
@@ -221242,21 +221244,21 @@ function createFeishu({
       if (pending && validTicket(pending.ticket)) {
         const data = requireOk(
           await run(["api", "GET", `/open-apis/drive/v1/import_tasks/${pending.ticket}`, "--as", "user", "--profile", profile]),
-          "\u67E5\u8BE2\u98DE\u4E66\u62A5\u4EF7\u5BFC\u5165\u8FDB\u5EA6"
+          "\u67E5\u8BE2\u98DE\u4E66\u8868\u683C\u5BFC\u5165\u8FDB\u5EA6"
         );
         return importStatus(data.result ?? data, profile, pending.ticket);
       }
-      const dir = await mkdtemp2(join3(tmpdir(), "dsh-social-ops-quote-"));
+      const dir = await mkdtemp2(join3(tmpdir(), "dsh-social-ops-export-"));
       try {
-        await writeFile3(join3(dir, "quote.xlsx"), bytes, { mode: 384, flag: "wx" });
-        const result = await run(["sheets", "+workbook-import", "--file", "quote.xlsx", "--name", title2, "--as", "user", "--profile", profile], {
+        await writeFile3(join3(dir, "workbook.xlsx"), bytes, { mode: 384, flag: "wx" });
+        const result = await run(["sheets", "+workbook-import", "--file", "workbook.xlsx", "--name", title2, "--as", "user", "--profile", profile], {
           cwd: dir,
           timeout: 18e4
         });
         const recovery = result.payload?.error?.hint?.match(/import task was already created \(ticket=([A-Za-z0-9_-]+)\)/)?.[1];
         if (validTicket(recovery)) return importStatus({}, profile, recovery);
-        if (result.error?.killed) fail(502, "\u98DE\u4E66\u5BFC\u5165\u8BF7\u6C42\u8D85\u65F6\u3002\u91CD\u8BD5\u524D\u8BF7\u68C0\u67E5\u4E91\u76D8\u662F\u5426\u5DF2\u6709\u8BE5\u62A5\u4EF7\u3002");
-        const data = requireOk(result, "\u5BFC\u5165\u98DE\u4E66\u62A5\u4EF7");
+        if (result.error?.killed) fail(502, "\u98DE\u4E66\u5BFC\u5165\u8BF7\u6C42\u8D85\u65F6\u3002\u91CD\u8BD5\u524D\u8BF7\u68C0\u67E5\u4E91\u76D8\u662F\u5426\u5DF2\u6709\u8BE5\u8868\u683C\u3002");
+        const data = requireOk(result, "\u5BFC\u5165\u98DE\u4E66\u8868\u683C");
         return importStatus(data, profile, data.ticket);
       } finally {
         await rm4(dir, { recursive: true, force: true });
@@ -222055,6 +222057,12 @@ async function body(req, max = 3e6) {
   fail(400, "\u8BF7\u63D0\u4EA4\u5BF9\u8C61\u6570\u636E\u3002");
 }
 var downloadName = (name3) => "attachment; filename*=UTF-8''" + encodeURIComponent(name3).replaceAll("'", "%27");
+async function briefWorkbook(library, confirmation, scopes2) {
+  const template = await library.get(confirmation.templateId);
+  const chunks = [];
+  for await (const chunk of library.stream(template)) chunks.push(chunk);
+  return fillBrief(Buffer2.concat(chunks), template, confirmation.fields, scopes2);
+}
 async function route(ctx, store, feishu, library, req, res) {
   const pathname = new URL(req.url, "http://localhost").pathname;
   if (pathname !== prefix && !pathname.startsWith(prefix + "/")) fail(404, "\u5165\u53E3\u4E0D\u5B58\u5728\u3002");
@@ -222112,10 +222120,7 @@ async function route(ctx, store, feishu, library, req, res) {
     const confirmation = getConfirmation(project2, versionId);
     let bytes;
     if (operation === "export-brief") {
-      const template = await library.get(confirmation.templateId);
-      const chunks = [];
-      for await (const chunk of library.stream(template)) chunks.push(chunk);
-      bytes = await fillBrief(Buffer2.concat(chunks), template, confirmation.fields, confirmation.quoteScope);
+      bytes = await briefWorkbook(library, confirmation, confirmation.quoteScope);
     } else {
       const quote = project2.quotes[versionId];
       if (!quote) fail(404, "\u8BF7\u5148\u4FDD\u5B58\u62A5\u4EF7\u3002");
@@ -222191,6 +222196,17 @@ async function route(ctx, store, feishu, library, req, res) {
       case "save-quote":
         saveQuote(item, input);
         break;
+      case "export-brief-feishu": {
+        const confirmation = getConfirmation(item, input.confirmationId);
+        const profile = await feishu.currentProfile();
+        const saved = workbookFeishuResult(confirmation.feishu);
+        const sameAccount = saved?.profile === profile;
+        if (sameAccount && saved.state === "complete") break;
+        const pending = sameAccount && saved.state === "pending" ? confirmation.feishu : null;
+        const bytes = pending ? null : await briefWorkbook(library, confirmation);
+        confirmation.feishu = await feishu.importWorkbook(item.name.slice(0, 75) + `-Brief-V${confirmation.version}`, bytes, pending);
+        break;
+      }
       case "export-feishu": {
         const confirmation = getConfirmation(item, input.confirmationId);
         const quote = item.quotes[confirmation.id];
