@@ -61,7 +61,6 @@ jobs:
           import { execFileSync } from 'node:child_process';
           import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
           import { join } from 'node:path';
-          import { Readable } from 'node:stream';
           import { setTimeout as delay } from 'node:timers/promises';
 
           const current = `${process.platform}-${process.arch}`;
@@ -82,17 +81,16 @@ jobs:
           const { default: plugin, name } = await import('dsh-social-ops');
           assert.equal(name, 'dsh-social-ops');
           let handler;
+          let dispose;
           plugin.apply({
-            effect: setup => setup(),
-            webServer: { register: route => { handler = route.handler; } },
+            effect: setup => { dispose = setup(); },
+            webServer: { register: route => { handler = route.handler; return () => {}; } },
             get: key => key === 'connection' ? { requestRejection: () => null } : undefined,
           });
-          async function request(method, action) {
+          async function status() {
             let status;
             let response;
-            const req = Object.assign(Readable.from([Buffer.from('{}')]), {
-              method, url: '/dsh-social-ops/feishu/' + action, headers: { 'content-type': 'application/json' },
-            });
+            const req = { method: 'GET', url: '/dsh-social-ops/feishu/status', headers: {} };
             await handler(req, { writeHead: code => { status = code; }, end: data => { response = JSON.parse(data); } });
             assert.equal(status, 200, JSON.stringify(response));
             return response;
@@ -101,24 +99,17 @@ jobs:
           const suffix = process.platform === 'win32' ? 'windows-amd64.zip' : 'darwin-arm64.tar.gz';
           const cache = join(process.env.DSH_HOME, 'social-ops', 'runtime', 'lark-cli', '1.0.100');
           const cli = join(cache, binary);
-          assert.equal((await request('GET', 'status')).state, 'setup');
-          assert.deepEqual(downloads, []);
-          assert.equal(await request('POST', 'start').then(response => response.state), 'connecting');
           try {
-            for (let i = 0; i < 160 && !existsSync(cli); i++) {
-              const status = await request('GET', 'status');
-              assert.notEqual(status.state, 'error', status.message);
-              await delay(1000);
-            }
-            assert.equal(existsSync(cli), true, 'The Feishu CLI was not installed');
+            for (let i = 0; i < 70 && !existsSync(cli); i++) await delay(1000);
+            assert.equal(existsSync(cli), true, 'Enabling the plugin did not install the Feishu CLI in the background');
             assert.match(execFileSync(cli, ['--version'], { encoding: 'utf8' }), /lark-cli version 1\.0\.100/);
-            assert.deepEqual(downloads, ['https://github.com/larksuite/cli/releases/download/v1.0.100/lark-cli-1.0.100-' + suffix]);
+            assert.deepEqual(downloads, ['https://registry.npmmirror.com/-/binary/lark-cli/v1.0.100/lark-cli-1.0.100-' + suffix]);
+            assert.equal((await status()).state, 'setup');
+            assert.deepEqual(readdirSync(cache), [binary]);
+            assert.equal(downloads.length, 1);
           } finally {
-            await request('POST', 'cancel');
+            dispose();
           }
-          assert.deepEqual(readdirSync(cache), [binary]);
-          assert.equal((await request('GET', 'status')).state, 'setup');
-          assert.equal(downloads.length, 1);
           JS
 
   publish:
@@ -157,7 +148,7 @@ jobs:
 
           stage = Path(os.environ["DSH_RELEASE_STAGE"])
           version = os.environ["VERSION"]
-          required = {"package.json", "cordis.patch.yml", "dist/host.mjs", "dist/client.js"}
+          required = {"package.json", "README.md", "cordis.patch.yml", "dist/host.mjs", "dist/client.js"}
           with tarfile.open(os.environ["DSH_RELEASE_ASSET"], "r:gz") as archive:
               members = archive.getmembers()
               if len(members) > 500 or sum(member.size for member in members) > 25 * 1024**2:
@@ -183,6 +174,7 @@ jobs:
           if manifest.get("optionalDependencies") or manifest.get("dsh", {}).get("bundle", {}).get("patch") != "./cordis.patch.yml":
               raise SystemExit("Invalid DSH bundle or unexpected platform dependencies")
           PY
+          cmp "$readme" "$DSH_RELEASE_STAGE/package/README.md"
 
           tag="v$VERSION"
           if ! git show-ref --verify --quiet "refs/tags/$tag"; then
@@ -240,5 +232,5 @@ jobs:
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$tag" "$asset" "$asset.sha256" --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "社媒运营 DSH 插件 $tag" \
-              --notes '适用于 Apple 芯片 Mac 和 Windows x64。首次连接飞书时自动下载本机对应的官方组件，随后创建飞书 CLI 应用，并一次确认读表、读知识库和导出报价权限。继续使用本仓库首页链接在 DSH 中安装。'
+              --notes '适用于 Apple 芯片 Mac 和 Windows x64。启用插件后在后台下载本机对应的官方飞书组件。连接时创建飞书 CLI 应用，并一次确认读表、读知识库和导出报价权限。'
           fi
